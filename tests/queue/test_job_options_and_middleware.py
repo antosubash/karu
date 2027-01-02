@@ -198,3 +198,61 @@ async def test_released_jobs_do_not_consume_tries() -> None:
         await worker.run()
     assert len(_runs) == 5
     assert (worker.succeeded_count, worker.failed_count) == (1, 0)
+
+
+def test_job_meta_returns_typed_metadata_for_classes_functions_and_instances() -> None:
+    from dataclasses import FrozenInstanceError
+
+    from karu.queue import JobMeta, job_meta
+
+    class _FatalError(Exception):
+        pass
+
+    rec = _Recorder("meta")
+
+    @job(
+        name="emails.send",
+        queue="emails",
+        tries=5,
+        backoff=(2.0, 10.0),
+        timeout=45.0,
+        unique=True,
+        unique_for=120.0,
+        middleware=(rec,),
+        after_commit=False,
+        dont_retry=_FatalError,
+    )
+    class _EmailJob:
+        async def handle(self) -> None:
+            return None
+
+    @job(queue="reports", tries=2, debounce_for=3.0, max_wait=15.0)
+    async def _build_report(report_id: int) -> None:
+        return None
+
+    cls_meta = job_meta(_EmailJob)
+    assert isinstance(cls_meta, JobMeta)
+    assert cls_meta.name == "emails.send"
+    assert cls_meta.queue == "emails"
+    assert cls_meta.tries == 5
+    assert cls_meta.backoff == (2.0, 10.0)
+    assert cls_meta.timeout == 45.0
+    assert cls_meta.unique is True
+    assert cls_meta.unique_for == 120.0
+    assert cls_meta.debounce_for is None
+    assert cls_meta.max_wait is None
+    assert cls_meta.middleware == (rec,)
+    assert cls_meta.after_commit is False
+    assert cls_meta.dont_retry == (_FatalError,)
+
+    inst_meta = job_meta(_EmailJob())
+    assert inst_meta == cls_meta
+
+    fn_meta = job_meta(_build_report)
+    assert fn_meta.queue == "reports"
+    assert fn_meta.tries == 2
+    assert fn_meta.debounce_for == 3.0
+    assert fn_meta.max_wait == 15.0
+
+    with pytest.raises(FrozenInstanceError):
+        cls_meta.tries = 10  # ty: ignore[invalid-assignment]

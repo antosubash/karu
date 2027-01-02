@@ -83,6 +83,17 @@ def test_sending_does_not_replace_or_change_the_headers_of_the_response() -> Non
     assert empty.raw == []
 
 
+def test_response_accepts_plain_mapping_headers_and_exposes_mutable_headers() -> None:
+    resp = Response(body=b"a,b\n1,2\n", headers={"Content-Type": "text/csv", "X-Test": "1"})
+    assert isinstance(resp.headers, MutableHeaders)
+    resp.headers.append("X-Test", "2")
+    assert resp.headers["content-type"] == "text/csv"
+    assert resp.headers.getlist("x-test") == ["1", "2"]
+    assert Response(headers=None).headers.raw == []
+    existing = MutableHeaders({"X-A": "1"})
+    assert Response(headers=existing).headers is existing
+
+
 class _Level(enum.IntEnum):
     HIGH = 3
 

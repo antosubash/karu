@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import builtins
 import math
 import os
 import re
@@ -91,7 +92,7 @@ class Env:
         self.root: Path | None = root
         #: The ``.env`` file these values were read from (``None``: no file was loaded).
         self.dotenv_path: Path | None = dotenv_path
-        self.errors: list[ValueError] = []
+        self.errors: builtins.list[ValueError] = []
         self._source: str | None = None
         self._read: set[str] = set()
 
@@ -118,7 +119,7 @@ class Env:
         self._read.add(key)
         return self._values.get(key)
 
-    def has(self, key: str) -> bool:
+    def has(self, key: str) -> builtins.bool:
         self._read.add(key)
         return key in self._values
 
@@ -162,7 +163,8 @@ class Env:
         self._report(f"Unsupported {key}: {raw!r}. Use one of: {', '.join(choices)}.")
         return default
 
-    def int_(self, key: str, default: int = 0) -> int:
+    def int_(self, key: str, default: builtins.int = 0) -> builtins.int:
+        """Return the integer value for ``key``, or ``default`` when unset or blank."""
         raw = self._raw(key)
         if raw is None or not raw.strip():
             return default
@@ -172,7 +174,12 @@ class Env:
             self._report(f"Invalid integer for {key}: {raw!r}")
             return default
 
-    def float_(self, key: str, default: float = 0.0) -> float:
+    def int(self, key: str, default: builtins.int = 0) -> builtins.int:
+        """Return the integer value for ``key``, or ``default`` when unset or blank."""
+        return self.int_(key, default)
+
+    def float_(self, key: str, default: builtins.float = 0.0) -> builtins.float:
+        """Return the finite float value for ``key``, or ``default`` when unset or blank."""
         raw = self._raw(key)
         if raw is None or not raw.strip():
             return default
@@ -186,7 +193,12 @@ class Env:
             return default
         return value
 
-    def bool_(self, key: str, default: bool = False) -> bool:
+    def float(self, key: str, default: builtins.float = 0.0) -> builtins.float:
+        """Return the finite float value for ``key``, or ``default`` when unset or blank."""
+        return self.float_(key, default)
+
+    def bool_(self, key: str, default: builtins.bool = False) -> builtins.bool:
+        """Return the boolean value for ``key``, or ``default`` when unset or blank."""
         raw = self._raw(key)
         if raw is None or not raw.strip():
             return default
@@ -198,7 +210,11 @@ class Env:
         self._report(f"Invalid boolean for {key}: {raw!r}")
         return default
 
-    def duration(self, key: str, default: float = 0.0) -> float:
+    def bool(self, key: str, default: builtins.bool = False) -> builtins.bool:
+        """Return the boolean value for ``key``, or ``default`` when unset or blank."""
+        return self.bool_(key, default)
+
+    def duration(self, key: str, default: builtins.float = 0.0) -> builtins.float:
         raw = self._raw(key)
         if raw is None or not raw.strip():
             return default
@@ -215,6 +231,7 @@ class Env:
         *,
         sep: str = ",",
     ) -> tuple[str, ...]:
+        """Return a tuple of stripped items split on ``sep``, or ``default`` when unset."""
         raw = self._raw(key)
         if raw is None:
             return default
@@ -222,6 +239,16 @@ class Env:
         if not cleaned:
             return ()
         return tuple(item.strip() for item in cleaned.split(sep) if item.strip())
+
+    def list(
+        self,
+        key: str,
+        default: tuple[str, ...] = (),
+        *,
+        sep: str = ",",
+    ) -> tuple[str, ...]:
+        """Return a tuple of stripped items split on ``sep``, or ``default`` when unset."""
+        return self.list_(key, default, sep=sep)
 
     def secret(self, key: str, default: str = "") -> SecretStr:
         value = self._raw(key)

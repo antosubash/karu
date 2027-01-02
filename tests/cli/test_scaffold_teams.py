@@ -96,6 +96,11 @@ def test_a_team_gets_records_of_its_own_as_the_readme_says(tmp_path: Path) -> No
 
     model = (target / "app" / "models" / "project.py").read_text(encoding="utf-8")
     assert "class Project(TeamOwned, orm.Timestamps, Base):" in model
+    factory = (target / "app" / "database" / "factories" / "project_factory.py").read_text(
+        encoding="utf-8"
+    )
+    assert "async with as_team(team.id):" in factory
+    assert "team_id=team.id" in factory
     # As generated: lint and format pass before anything is added.
     for check in (["check", "."], ["format", "--check", "."]):
         done = run([sys.executable, "-m", "ruff", *check], target)

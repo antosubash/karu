@@ -857,3 +857,89 @@ def test_middleware_after_a_sign_in_counts_too() -> None:
     assert sign_in_of([token, RequireVerifiedEmail()]) == "other"
     assert sign_in_of([token, object()]) == "unknown"
     assert sign_in_of([Authenticate(), RequireVerifiedEmail()]) == "user"
+
+
+def test_make_model_sorts_imports_and_supports_json_encrypted_decimal(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    assert cli(target, "make:model", "ApiClient", "name").returncode == 0
+    done = cli(
+        target,
+        "make:model",
+        "Webhook",
+        "api_client:ApiClient",
+        "amount:decimal",
+        "payload:json",
+        "signing_secret:encrypted",
+        "published_at:datetime?",
+        "-m",
+        "-f",
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    model = (target / "app" / "models" / "webhook.py").read_text(encoding="utf-8")
+    assert (
+        "from app.models.api_client import ApiClient\nfrom app.models.base import Base\n" in model
+    )
+    assert "amount: Mapped[Decimal] = mapped_column(orm.Numeric(10, 2))" in model
+    assert "payload: Mapped[dict[str, Any]] = mapped_column(orm.Json)" in model
+    assert (
+        "signing_secret: Mapped[Encrypted[str]] = mapped_column(orm.EncryptedText(Encrypted))"
+        in model
+    )
+    assert "published_at: Mapped[datetime | None] = mapped_column(default=None)" in model
+
+    migrations = sorted((target / "app" / "database" / "migrations").glob("*_create_webhooks.py"))
+    assert len(migrations) == 1
+    migration = migrations[0].read_text(encoding="utf-8")
+    assert 't.decimal("amount", 10, 2)' in migration
+    assert 't.json("payload")' in migration
+    assert 't.text("signing_secret")' in migration
+    assert 't.timestamp_tz("published_at").nullable()' in migration
+
+    factory = (target / "app" / "database" / "factories" / "webhook_factory.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"amount": Decimal("9.99")' in factory
+    assert '"payload": {}' in factory
+    assert '"signing_secret": Encrypted(fake.password())' in factory
+
+    seeder = cli(target, "make:seeder", "WorkspaceProjectSeeder")
+    assert seeder.returncode == 0, seeder.stdout + seeder.stderr
+    seeder_text = (
+        target / "app" / "database" / "seeders" / "workspace_project_seeder.py"
+    ).read_text(encoding="utf-8")
+    assert all(len(line) <= 100 for line in seeder_text.splitlines())
+
+    assert_checks_pass(target)
+
+
+def test_make_handler_auth_wraps_pages_in_app_shell(tmp_path: Path) -> None:
+    ssr_auth = scaffold_app("ssr-auth", dest_dir=tmp_path, jinja=True, auth=True)
+    done_ssr = cli(ssr_auth, "make:handler", "Reports", "--auth")
+    assert done_ssr.returncode == 0, done_ssr.stdout + done_ssr.stderr
+    assert "inside the auth group in app/routes/web.py" in done_ssr.stdout
+    ssr_view = (ssr_auth / "resources/views/pages/reports/index.html").read_text(encoding="utf-8")
+    assert '{% extends "layouts/app.html" %}' in ssr_view
+    assert '{% set here = "reports.index" %}' in ssr_view
+
+    done_public = cli(ssr_auth, "make:handler", "About")
+    assert done_public.returncode == 0, done_public.stdout + done_public.stderr
+    public_view = (ssr_auth / "resources/views/pages/about/index.html").read_text(encoding="utf-8")
+    assert '{% extends "layouts/base.html" %}' in public_view
+
+    react_auth = scaffold_app("react-auth", dest_dir=tmp_path, auth=True)
+    done_react = cli(react_auth, "make:handler", "Reports", "--auth")
+    assert done_react.returncode == 0, done_react.stdout + done_react.stderr
+    react_page = (react_auth / "resources/js/pages/Reports/Index.tsx").read_text(encoding="utf-8")
+    assert 'import { AppShell } from "../../components/AppShell";' in react_page
+    assert '<AppShell title={_("Reports")}>' in react_page
+
+    # Refuses --auth on JSON/Api* handlers and apps without an auth shell.
+    refused_api = cli(react_auth, "make:handler", "ApiReports", "--auth")
+    assert refused_api.returncode == 1
+    assert "--auth applies to page handlers" in refused_api.stdout + refused_api.stderr
+
+    plain_ssr = scaffold_app("plain-ssr", dest_dir=tmp_path, jinja=True)
+    refused_plain = cli(plain_ssr, "make:handler", "Reports", "--auth")
+    assert refused_plain.returncode == 1
+    assert "layouts/app.html" in refused_plain.stdout + refused_plain.stderr

@@ -14,7 +14,6 @@ from karu.console._click import ValueOption
 from karu.console.command import Command, ConsoleContext
 from karu.dates import now as date_now
 from karu.scaffold import _stubs
-from karu.scaffold._common import app_kind
 from karu.scaffold._fields import (
     FIELD_HELP,
     MODEL_NAMES,
@@ -40,6 +39,7 @@ from karu.scaffold._make_base import (
     uses_flat_layout,
     write_new_file,
 )
+from karu.scaffold._make_handler import MakeHandlerCommand
 from karu.scaffold._make_migration import MakeMigrationCommand, generate_migration
 from karu.scaffold._make_test import guarded_test, sign_in_of
 from karu.scaffold._make_user import USER_FACTORY_STATES, USER_HINT, USER_METHODS, user_fields
@@ -52,7 +52,7 @@ from karu.scaffold.make_extras import (
     MakeWorkflowCommand,
 )
 from karu.scaffold.make_package import MakePackageCommand
-from karu.strings.inflect import plural, singular
+from karu.strings.inflect import plural
 
 __all__ = [
     "MakeAgentCommand",
@@ -71,16 +71,6 @@ __all__ = [
     "MakeWorkflowCommand",
     "make_commands",
 ]
-
-
-# What a JSON handler can have: the router's verb, and whether the route names one record.
-_JSON_ACTIONS = {
-    "index": ("get", False),
-    "store": ("post", False),
-    "show": ("get", True),
-    "update": ("put", True),
-    "destroy": ("delete", True),
-}
 
 
 # The column that TeamOwned maps. The table of teams isn't the app's, so only this names it.
@@ -126,13 +116,13 @@ def _model_source(
         python_imports=f"{standard}\n" if standard else "",
         sqlalchemy_imports=f"{orm}\n",
         dates_import=dates,
-        model_imports=import_lines(imports),
+        model_imports=import_lines(imports | {"from app.models.base import Base"}),
         fields="".join(lines) + methods,
         enums="".join(field.enum_class() for field in fields),
     )
 
 
-def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
+def _factory_source(name: str, module: str, fields: Sequence[Field], *, team: bool = False) -> str:
     own = {}
     if name == "User":  # a row that can sign in: an address of its own, and verified
         own = {
@@ -155,6 +145,11 @@ def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
     about = f"``await {name}Factory().count(3).create_many()`` saves three."
     if needed:
         about = f"``create()`` needs {' and '.join(needed)}."
+    if team:
+        about += (
+            "\n\n    ``TeamOwned`` rows need a team: run inside ``async with as_team(team.id):``\n"
+            "    or pass ``team_id=team.id``."
+        )
     theirs = [field for field in fields if field.name not in own]
     imports = {line for field in theirs for line in field.factory_imports()}
     typing, states = "TYPE_CHECKING, Any", ""
@@ -263,7 +258,7 @@ class MakeModelCommand:
         if name == "User":
             c.info(USER_HINT)
         if c.params["factory"]:
-            factory = _factory_source(name, module, fields)
+            factory = _factory_source(name, module, fields, team=team)
             factory_path = database_dir(app_dir, "factories") / f"{snake}_factory.py"
             if not write_new_file(c, factory_path, factory):
                 return 1
@@ -290,96 +285,6 @@ class MakeModelCommand:
                 c.info(f"Exported it from {display_path(init, c)}")
                 return
         c.info(f"Export it from app/models/__init__.py: from {module} import {name}")
-
-
-class MakeHandlerCommand(SimpleMake):
-    """Generate a resource handler, with its first page in an app that has pages."""
-
-    name = "make:handler"
-    description = "Create a resource handler module, and its index page, under app/handlers."
-    params = make_params(
-        ValueOption(
-            ["--actions"],
-            help=f"Actions of a JSON handler, e.g. index,show,store: {', '.join(_JSON_ACTIONS)}.",
-        )
-    )
-    directory = "app/handlers"
-
-    def _actions(self, c: ConsoleContext) -> list[str]:
-        """The actions of ``--actions``, in the order of a resource's routes."""
-        asked = {name.strip() for name in (c.params["actions"] or "index").split(",")}
-        return [*(a for a in _JSON_ACTIONS if a in asked), *sorted(asked - set(_JSON_ACTIONS))]
-
-    def refusal(self, c: ConsoleContext, name: str) -> str | None:
-        if c.params["actions"] is None:
-            return None
-        if unknown := [a for a in self._actions(c) if a not in _JSON_ACTIONS]:
-            known = ", ".join(_JSON_ACTIONS)
-            return f"Unknown action {unknown[0]!r}: use {known}."
-        if self._page(c, snake_case(name)) is not None:
-            return "--actions writes a JSON handler: start its name with Api, e.g. ApiPosts."
-        return None
-
-    def _page(self, c: ConsoleContext, snake: str) -> tuple[Path, str, str] | None:
-        """The page's path, its stub and the handler stub; ``None`` for a JSON handler."""
-        resources = resolve_app_root(c.app) / "resources"
-        if snake.startswith("api_"):
-            return None
-        kind = app_kind(resources.parent)
-        if kind == "react":
-            page = resources / "js" / "pages" / _component(snake) / "Index.tsx"
-            translated = (resources / "js" / "hooks" / "useI18n.ts").is_file()
-            stub = _stubs.PAGE if translated else _stubs.PAGE_UNTRANSLATED
-            return page, stub, _stubs.HANDLER_PAGE
-        if kind == "ssr":
-            views = resources / "views"
-            return views / "pages" / snake / "index.html", _stubs.VIEW, _stubs.HANDLER_VIEW
-        return None
-
-    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
-        del name
-        page = self._page(c, snake)
-        slug = snake.removeprefix("api_").replace("_", "-")
-        if page is None:
-            return _stubs.json_handler(slug, self._actions(c))
-        return page[2].format(
-            slug=snake.removeprefix("api_").replace("_", "-"),
-            routes="api" if page is None else "web",
-            module=snake,
-            page=_component(snake),
-        )
-
-    def companions(self, c: ConsoleContext, snake: str) -> tuple[tuple[Path, str], ...]:
-        page = self._page(c, snake)
-        if page is None:
-            return ()
-        path, stub, _ = page
-        return ((path, stub.format(title=snake.replace("_", " ").capitalize())),)
-
-    def register(self, c: ConsoleContext, path: Path, name: str) -> bool:
-        """Say how to route it: where a route belongs is the app's choice."""
-        slug = path.stem.removeprefix("api_").replace("_", "-")
-        if self._page(c, path.stem) is None:  # named apart from the pages of the same resource
-            routes = "api"
-            one = "{" + singular(path.stem.removeprefix("api_")) + "}"
-            lines = [
-                f'router.{verb}("/{slug}{f"/{one}" if item else ""}", {path.stem}.{action})'
-                f'.name("api.{slug}.{action}")'
-                for action in self._actions(c)
-                for verb, item in (_JSON_ACTIONS[action],)
-            ]
-        else:
-            routes = "web"
-            lines = [f'router.resource("{slug}", {path.stem}, only=["index"])']
-        test_name = _component(path.stem) if "_" in name else name
-        c.info(f"Route it, e.g. in app/routes/{routes}.py: {'; '.join(lines)}")
-        c.info(f"Then test it: make:test {test_name}")
-        return True
-
-
-def _component(snake: str) -> str:
-    """The folder of a resource's pages: ``blog_posts`` has ``BlogPosts/Index``."""
-    return snake.title().replace("_", "")
 
 
 class MakeTestCommand(SimpleMake):

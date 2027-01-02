@@ -52,8 +52,10 @@ from karu.queue.drivers_local import DiscardDriver, MemoryDriver, SyncDriver
 from karu.queue.failed import FailedJob
 from karu.queue.job import (
     FunctionJob,
+    JobMeta,
     JobRegistry,
     job,
+    job_meta,
     job_middleware_of,
     job_name_of,
     job_options_of,
@@ -130,6 +132,7 @@ __all__ = [
     "Job",
     "JobEnvelope",
     "JobFailed",
+    "JobMeta",
     "JobMiddleware",
     "JobProcessed",
     "JobProcessing",
@@ -169,6 +172,7 @@ __all__ = [
     "escape_redis_glob",
     "execute_envelope",
     "job",
+    "job_meta",
     "job_middleware_of",
     "job_name_of",
     "job_options_of",

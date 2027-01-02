@@ -288,8 +288,9 @@ def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path)
     assert "karu/_starter_template/resources/views/app.html" in names
     assert "karu/_starter_template/.env.example" in names
     assert "karu/_starter_template/.gitignore" in names
+    core_docs = [name for name in list_docs() if "/" not in name]
     bundled_docs = {n for n in names if n.startswith("karu/docs/") and n.endswith(".md")}
-    assert bundled_docs == {f"karu/docs/{name}" for name in list_docs()}
+    assert bundled_docs == {f"karu/docs/{name}" for name in core_docs}
     bundled_skills = {
         n
         for n in names
@@ -321,7 +322,7 @@ def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path)
             (
                 "import importlib.metadata, karu; from karu.docs import list_docs; "
                 "assert importlib.metadata.version('karu') == karu.__version__; "
-                f"assert len(list_docs()) == {len(list_docs())}"
+                f"assert len(list_docs()) == {len(core_docs)}"
             ),
         ],
         check=True,

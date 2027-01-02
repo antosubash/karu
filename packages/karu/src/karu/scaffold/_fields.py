@@ -64,13 +64,33 @@ _KINDS = {
     "float": _Kind('float_("{name}")', "float", "1.5"),
     "bool": _Kind('boolean("{name}")', "bool", "False"),
     "decimal": _Kind(
-        'decimal("{name}", 10, 2)', "Decimal", 'Decimal("9.99")', (_DECIMAL,), (_DECIMAL,)
+        'decimal("{name}", 10, 2)',
+        "Decimal",
+        'Decimal("9.99")',
+        (_DECIMAL,),
+        (_DECIMAL,),
+        column_type="orm.Numeric(10, 2)",
     ),
     "date": _Kind('date("{name}")', "date", "today()", ("from datetime import date",), (_TODAY,)),
     "time": _Kind('time("{name}")', "time", "time(9, 0)", (_TIME,), (_TIME,)),
     "enum": _Kind('string("{name}", {length})', "", ""),
     "datetime": _Kind(
         'timestamp_tz("{name}")', "datetime", "now()", ("from datetime import datetime",), (_NOW,)
+    ),
+    "json": _Kind(
+        'json("{name}")',
+        "dict[str, Any]",
+        "{}",
+        ("from typing import Any",),
+        column_type="orm.Json",
+    ),
+    "encrypted": _Kind(
+        'text("{name}")',
+        "Encrypted[str]",
+        "Encrypted(fake.password())",
+        ("from karu.crypt import Encrypted",),
+        ("from karu.crypt import Encrypted",),
+        column_type="orm.EncryptedText(Encrypted)",
     ),
 }
 _KEYS = {

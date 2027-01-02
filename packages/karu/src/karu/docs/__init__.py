@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from importlib.metadata import PackageNotFoundError, metadata
+from importlib.metadata import PackageNotFoundError, entry_points, metadata
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 
@@ -33,8 +33,19 @@ def docs_dir() -> Traversable:
     return files("karu.docs")
 
 
-def list_docs() -> tuple[str, ...]:
-    """Return sorted ``*.md`` filenames bundled in ``karu.docs``."""
+def _is_safe_segment(segment: str) -> bool:
+    return (
+        bool(segment)
+        and segment != "."
+        and "/" not in segment
+        and "\\" not in segment
+        and ":" not in segment
+        and ".." not in segment
+        and "\x00" not in segment
+    )
+
+
+def _core_docs() -> tuple[str, ...]:
     return tuple(
         sorted(
             entry.name
@@ -42,6 +53,48 @@ def list_docs() -> tuple[str, ...]:
             if entry.is_file() and entry.name.endswith(".md")
         )
     )
+
+
+def _load_entry_point_dir(ep: object) -> Traversable | None:
+    try:
+        load = getattr(ep, "load", None)
+        if not callable(load):
+            return None
+        loaded = load()
+        root = loaded() if callable(loaded) else loaded
+        if hasattr(root, "is_dir") and hasattr(root, "iterdir") and root.is_dir():
+            return root
+    except Exception:
+        return None
+    return None
+
+
+def _entry_point_docs() -> dict[str, Traversable]:
+    """Discover ``*.md`` guides exposed via ``karu.docs`` entry points."""
+    discovered: dict[str, Traversable] = {}
+    for ep in entry_points(group="karu.docs"):
+        if not _is_safe_segment(ep.name):
+            continue
+        root = _load_entry_point_dir(ep)
+        if root is None:
+            continue
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                is_md = entry.is_file() and entry.name.endswith(".md")
+            except OSError:
+                continue
+            if is_md and _is_safe_segment(entry.name) and entry.name != ".md":
+                discovered.setdefault(f"{ep.name}/{entry.name}", entry)
+    return discovered
+
+
+def list_docs() -> tuple[str, ...]:
+    """Return sorted ``*.md`` filenames bundled in ``karu.docs`` and ``karu.docs`` entry points."""
+    return tuple(sorted((*_core_docs(), *_entry_point_docs().keys())))
 
 
 def _addon_guide(package: str) -> str | None:
@@ -53,28 +106,37 @@ def _addon_guide(package: str) -> str | None:
 
 
 def read_doc(name: str) -> str:
-    """Read a guide by plain filename.
+    """Read a guide by filename or ``<addon>/<filename>``.
 
-    Takes a bundled guide, such as ``documentation.md``, or the guide of an installed
-    add-on package, such as ``karu-contrib.md``.
+    Takes a bundled guide (such as ``documentation.md``), an add-on guide discovered
+    via a ``karu.docs`` entry point (such as ``karu-contrib/admin.md``), or the README
+    guide of an installed add-on package (such as ``karu-contrib.md``).
     """
     if (
         not name
         or not name.endswith(".md")
-        or "/" in name
         or "\\" in name
         or ":" in name
         or ".." in name
         or "\x00" in name
+        or name.count("/") > 1
     ):
         raise ValueError(f"Invalid documentation filename: {name!r}.")
+    if "/" in name:
+        ep_name, filename = name.split("/", 1)
+        if not _is_safe_segment(ep_name) or not _is_safe_segment(filename) or filename == ".md":
+            raise ValueError(f"Invalid documentation filename: {name!r}.")
+        target = _entry_point_docs().get(name)
+        if target is None or not target.is_file():
+            raise FileNotFoundError(f"Documentation file not found: {name!r}.")
+        return target.read_text(encoding="utf-8")
     package = name.removesuffix(".md")
     if package in ADDON_PACKAGES:
         guide = _addon_guide(package)
         if guide is None:
             raise FileNotFoundError(f"{package} isn't installed. Add it with `uv add {package}`.")
         return guide
-    if name not in list_docs():
+    if name not in _core_docs():
         raise FileNotFoundError(f"Documentation file not found: {name!r}.")
     target = docs_dir().joinpath(name)
     if not target.is_file():
@@ -92,7 +154,8 @@ def _truncate_snippet(line: str, max_len: int = 160) -> str:
 def search_docs(query: str, *, limit: int = 10) -> list[DocSearchHit]:
     """Case-insensitively search the guides and return ranked ``DocSearchHit`` matches.
 
-    Searches the bundled guides and those of the installed add-on packages.
+    Searches bundled guides, guides exposed via ``karu.docs`` entry points, and the
+    README guides of installed add-on packages.
     """
     phrase = " ".join(query.strip().lower().split())
     if not phrase or limit <= 0:
@@ -100,7 +163,15 @@ def search_docs(query: str, *, limit: int = 10) -> list[DocSearchHit]:
     terms = phrase.split()
     scored: list[tuple[int, str, int, DocSearchHit]] = []
 
-    guides = [(name, read_doc(name)) for name in list_docs()]
+    core_root = docs_dir()
+    guides: list[tuple[str, str]] = [
+        (name, core_root.joinpath(name).read_text(encoding="utf-8")) for name in _core_docs()
+    ]
+    for doc_name, entry in sorted(_entry_point_docs().items()):
+        try:
+            guides.append((doc_name, entry.read_text(encoding="utf-8")))
+        except OSError:
+            continue
     guides += [
         (f"{package}.md", guide)
         for package in ADDON_PACKAGES

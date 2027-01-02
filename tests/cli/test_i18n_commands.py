@@ -95,10 +95,25 @@ async def test_extract_then_translate_then_check(root: Path) -> None:
     assert "#: app/handlers.py\n" in messages
     assert 'msgid "Save"' in _file(root, "frontend").read_text(encoding="utf-8")
     assert "Ignored" not in _file(root, "frontend").read_text(encoding="utf-8")
+    assert not _file(root, "karu").exists()
 
     code, output = await _run(root, "i18n:check")
     assert code == 1
     assert "not translated: 'Paid'" in output
+
+    _translate_all(root)
+    code, output = await _run(root, "i18n:check")
+    assert code == 0, output
+    assert "Karu's own messages are not translated" in output
+    assert_translations_complete(_app(root))
+
+
+async def test_extract_with_framework_writes_karu_po(root: Path) -> None:
+    code, output = await _run(root, "i18n:extract", "--with-framework", "es")
+    assert code == 0, output
+    karu_po = _file(root, "karu")
+    assert karu_po.is_file()
+    assert 'msgid "' in karu_po.read_text(encoding="utf-8")
 
     _translate_all(root)
     code, output = await _run(root, "i18n:check")

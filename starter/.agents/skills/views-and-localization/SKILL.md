@@ -59,7 +59,8 @@ page_head = (
 )
 ```
 
-- Pass `head=page_head` to `inertia.render(...)` (printed by `{{ inertia_head }}` with `serverHead: true`) or pass `{"head": page_head}` to `view(...)` (printed by `{{ head.render() }}`).
+- Pass `head=page_head` to `inertia.render(...)` (printed by `{{ inertia_head }}` with `serverHead: true`) or pass `{"page_head": page_head}` to `view(...)` (printed by `{{ page_head.render() }}`) — do not name the template variable `head`, which would shadow the `head()` Jinja global used in `layouts/base.html`.
+- Open Graph & pagination links: `Head().og("type", "article")` and `Head().paginated(page, lambda n: f"/articles?page={n}")`.
 - `karu.head.jsonld` helpers: `organization`, `website`, `article`, `breadcrumb_list`, `event`, `faq_page`, `product`.
 - `karu.head.rss()` / `atom()` emit `<link rel="alternate">` discovery tags only, not XML feeds.
 

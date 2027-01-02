@@ -126,6 +126,7 @@ Exports:
 - Response size: `max_response_bytes(limit)` raises `HttpClientError` for a longer response, counted after decompression. The bodies of redirects that are followed count one by one.
 - Redirects: **off by default** (as in `httpx2`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on; `with_follow_redirects(False)` turns them off again. Redirects to another host drop the `Authorization` and `Cookie` headers (httpx2 behaviour), but send other headers on, such as an `X-Api-Key`. For URLs that users supply, use `public_only()` as below.
 - Verbs: `send`, `stream`, `get`, `get_json`, `post`, `post_json`, `put`, `put_json`, `patch`, `patch_json`, `delete`, `delete_json`, `head`, `options`.
+- **`HttpResponse`:** exposes `status_code`, `text`, `json()`, and `header(name, default="")`, plus the `bool` **properties** (not methods) `successful` (2xx), `ok` (`200`), `failed` (4xx/5xx), `client_error` (4xx), and `server_error` (5xx).
 
 > **Streaming & retries (`Client.stream()`):** `Client.stream()` honors configured retries while **opening** the stream (transient `429`/`5xx` and `TransportError` failures before headers are accepted), and never replays once response bytes start yielding. When proxying an upstream stream through `karu.web.stream()`, open and close the `Client` (or reuse an app-managed client such as `app.http`) and enter `async with client.stream(...)` **inside** the async generator rather than in the handler body — otherwise the upstream stream closes before response chunks are sent.
 
@@ -427,9 +428,11 @@ Per-`App` unified model and engine search (`app.search` / `karu.search`) configu
 
 ```python
 from karu import App, Options, search
-from karu.search import MemorySearchEngine
+from karu.search import DatabaseSearchEngine, MemorySearchEngine
 
 app = App(Options(search_engine=MemorySearchEngine()))
+# Or with SQLite/PostgreSQL and automatic model syncing:
+# Options(search_engine=DatabaseSearchEngine(), searchable_models=(Article,))
 
 # Inside an active UnitScope:
 await search.index({"id": "1", "title": "Async Python", "tag": "guide"}, index="articles")

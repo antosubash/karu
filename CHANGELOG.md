@@ -14,10 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Verification URI opt-out (`VerifyConfig.skip_uris`):** exclude specific route URIs or wildcard patterns from live ASGI probe requests in `karu.verify`.
 - **Scaffolding (`make:model`, `make:handler`):** added `json` (`orm.Json`) and `encrypted` (`orm.EncryptedText(Encrypted)`) field types to `make:model` and `make:migration`, emitted explicit `orm.Numeric(10, 2)` for `decimal` fields, noted `as_team(team.id)` / `team_id=...` in `make:model --team -f` factory docstrings, and added `--auth` to `make:handler` to wrap generated Jinja/React pages in `layouts/app.html` or `AppShell`.
 - **API ergonomics (`karu.storage`, `karu.web`, `karu.config`, `karu.queue`):** `disk_file()` and `disk_download()` now accept configured disk names (`Disk | str`) in addition to `Disk` instances; `Response(headers=...)` now accepts plain `Mapping[str, str] | MutableHeaders | None` while keeping `Response.headers` typed as `MutableHeaders`; `Env` adds non-underscored `int()`, `float()`, `bool()`, and `list()` aliases alongside `int_()`/`float_()`/`bool_()`/`list_()`; and `karu.queue` exports typed `JobMeta` and `job_meta()` to inspect `@job(...)` metadata cleanly under static type checkers.
+- **Add-on docs discovery (`karu.docs`):** `list_docs()`, `read_doc()`, and `search_docs()` / `karu docs:search` now discover bundled `*.md` guides from installed add-on packages via `karu.docs` entry points (indexed as `<entry-point>/<filename>.md`), while preserving the `ADDON_PACKAGES` `README.md` fallback.
 
 ### Changed
 
 - **i18n extraction (`i18n:extract`):** `i18n:extract` now only extracts application catalogs (`messages.po` and `frontend.po`) by default; pass `--with-framework` to generate or update `karu.po` with Karu's built-in framework strings.
+- **Bundled guides & agent skills:** updated `cli-and-reference.md`, `integrations-and-io.md`, `validation-and-security.md`, `workflows.md`, and the `testing-karu-apps`, `views-and-localization`, and `realtime-and-broadcasting` skills with `karu-contrib[ml]`/`[sharing]`/`[analytics]` references, admin `Resource` slug rules, `HttpResponse` bool properties, `DatabaseSearchEngine` config, `InTeam()` 404 anti-enumeration, RFC 6750 `invalid_token` header, `SecretStr` vs `Encrypted[T]`, `WorkflowRun` decoded `result`, all 15 `TestClient` fakes and helper signatures, `page_head` context key guidance, and Reverb subscription protocol events.
 
 ### Fixed
 

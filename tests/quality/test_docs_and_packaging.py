@@ -288,7 +288,7 @@ def test_bundled_docs_complete_and_linked() -> None:
     root = docs_dir()
     assert root.is_dir()
 
-    docs = list_docs()
+    docs = tuple(name for name in list_docs() if "/" not in name)
     assert docs == EXPECTED_DOCS
 
     for name in docs:
@@ -308,7 +308,9 @@ def test_bundled_docs_complete_and_linked() -> None:
         "",
         "documentation",
         "../README.md",
-        "sub/documentation.md",
+        "/documentation.md",
+        "sub/.md",
+        "a/b/documentation.md",
         "sub\\documentation.md",
         "..documentation.md",
         "doc\x00.md",
@@ -320,9 +322,10 @@ def test_read_doc_rejects_invalid_and_traversal_names(bad_name: str) -> None:
         read_doc(bad_name)
 
 
-def test_read_doc_missing_file_raises_file_not_found() -> None:
+@pytest.mark.parametrize("missing_name", ["does-not-exist.md", "sub/documentation.md"])
+def test_read_doc_missing_file_raises_file_not_found(missing_name: str) -> None:
     with pytest.raises(FileNotFoundError):
-        read_doc("does-not-exist.md")
+        read_doc(missing_name)
 
 
 def test_starter_and_template_agent_skills_match_identically() -> None:

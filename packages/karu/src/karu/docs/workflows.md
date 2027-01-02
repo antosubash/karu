@@ -167,6 +167,7 @@ How resume links work:
 ### Programmatic Queries and Events
 
 - `await workflow.runs(RunFilter(workflow_name="orders.fulfill", status="failed", limit=50))` returns `RunSummary` items.
+- `await workflow.status(run_id)` returns a `WorkflowRun` with `status`, `result`, and `error` attributes — `run.result` is already decoded from JSON (there is no `decode_result()`).
 - `await workflow.list_runs(...)`, `await workflow.count_runs(workflow_name=..., status=..., updated_since=...)`, and `await workflow.history(run_id)` (returns `list[WorkflowEvent]` with `seq`, `run_id`, `kind`, `key`, `payload_json`, `decode_payload()`, and `created_at`).
 - Terminal lifecycle events: `RunCompleted`, `RunFailed` (with `.error`), and `RunCancelled` (with `.reason`), each carrying `.run_id`, `.workflow_name`, and `.duration_ms`. Listen with `r.listen(RunFailed, notify_ops)`.
 

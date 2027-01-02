@@ -234,7 +234,7 @@ uv run python main.py admin:setup
 ### Key Features and Commands
 
 - **First-run setup wizard:** While no admin exists (with the default `is_member` rule), `/admin` leads to `/admin/setup`. Run `admin:setup` to print a 30-minute signed link that creates or claims the first admin account, signs you in, and permanently closes `/admin/setup` (`404` thereafter).
-- **Model CRUD:** Search, sort, paginate, create, edit, soft-delete, and restore listed `Resource` models. Columns marked `info=orm.HIDDEN` and `orm.EncryptedText` are never queried, shown, or edited.
+- **Model CRUD:** Search, sort, paginate, create, edit, soft-delete, and restore listed `Resource` models. By default a `Resource`'s URL slug is `__tablename__.replace("_", "-")` (for example, `workspace_projects` is served at `/admin/data/workspace-projects`). Columns marked `info=orm.HIDDEN` and `orm.EncryptedText` are never queried, shown, or edited.
 - **Operational pages (`can_operate`):** "Needs attention" overview, failed queue jobs (inspect/retry/delete), scheduled tasks (next run, late detection, run now), durable workflows (inspect/retry/cancel), cache stores (clear), feature flags (override/reset), runtime settings (edit/reset), and audit history.
 - **Admin CLI commands:**
   - `admin:setup` — print a 30-minute one-time signed link to create or claim the first admin in the browser
@@ -332,3 +332,15 @@ See [the content guide](https://github.com/antosubash/karu-contrib/blob/main/doc
 `karu-contrib[teams]` (`karu_contrib.teams`) adds roles for the whole app, teams whose records other teams don't see, invitations by mail, and pages for members at `/teams`. `karu new --auth --teams` makes an app that has it. [Teams](validation-and-security.md#teams-karu-contribteams) says how to use it, and [the teams guide](https://github.com/antosubash/karu-contrib/blob/main/docs/teams.md) has every option.
 
 Commands: `teams:grant <email> <role>`, `teams:revoke <email> <role>`, `teams:roles`, and `teams:prune-invitations [--days=<n>]`, which belongs on the schedule.
+
+## ML Model Serving (`karu-contrib[ml]`)
+
+`karu-contrib[ml]` (`karu_contrib.ml`) provides an async model-serving spine with zero ML runtime dependencies: `MLPackage` and `ModelRegistry` (`background`, `eager`, or `lazy` loading, process-role `groups`, readiness reporting, and graceful `ModelLease` draining), `InferencePool` (bounded thread pool with admission backpressure), `MicroBatcher` (dynamic request coalescing), `stage_artifact` (streaming SHA-256 verification), and `MLFake` (`fake_ml`) for tests. See [the ML guide](https://github.com/antosubash/karu-contrib/blob/main/docs/ml.md).
+
+## Resource Sharing (`karu-contrib[sharing]`)
+
+`karu-contrib[sharing]` (`karu_contrib.sharing`) adds generic row-level resource sharing (`SharingPackage`) for database records with users, teams, or custom subjects, supporting role hierarchies, expiration, single-query SQLAlchemy filtering, policy helpers, and an in-memory test fake. Install with `uv add "karu-contrib[sharing]"` and run `migrate`. See [the sharing guide](https://github.com/antosubash/karu-contrib/blob/main/docs/sharing.md).
+
+## Analytics (`karu-contrib[analytics]`)
+
+`karu-contrib[analytics]` (`karu_contrib.analytics`) adds self-hosted, privacy-first page-visit and operational analytics (`AnalyticsPackage`) backed by SQLite or PostgreSQL with no external services or tracking cookies, plus a dashboard at `/analytics` (pass `can_view=...` outside `APP_ENV=local`). Install with `uv add "karu-contrib[analytics]"` and run `migrate`. See [the analytics guide](https://github.com/antosubash/karu-contrib/blob/main/docs/analytics.md).

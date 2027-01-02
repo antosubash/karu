@@ -151,3 +151,72 @@ def test_add_on_guide_of_a_missing_package(monkeypatch: pytest.MonkeyPatch) -> N
     with pytest.raises(FileNotFoundError, match="uv add karu-contrib"):
         read_doc("karu-contrib.md")
     assert all(not hit.doc.startswith("karu-") for hit in search_docs("contrib", limit=50))
+
+
+@pytest.mark.docs
+async def test_entry_point_docs_discovery_read_search_and_error_handling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from karu.docs import list_docs
+
+    addon_dir = tmp_path / "my_addon_docs"
+    addon_dir.mkdir()
+    (addon_dir / "guide.md").write_text(
+        "# My Addon Guide\n\nUniqueEntryPointToken12345 explains custom widgets.\n",
+        encoding="utf-8",
+    )
+    (addon_dir / "notes.txt").write_text("ignored non-markdown file", encoding="utf-8")
+
+    direct_dir = tmp_path / "direct_docs"
+    direct_dir.mkdir()
+    (direct_dir / "ref.md").write_text("# Direct Ref\n\nDirectPathToken67890.\n", encoding="utf-8")
+
+    class _FakeEntryPoint:
+        def __init__(self, name: str, loader: object) -> None:
+            self.name = name
+            self._loader = loader
+
+        def load(self) -> object:
+            if isinstance(self._loader, Exception):
+                raise self._loader
+            return self._loader
+
+    def _broken_callable() -> Path:
+        raise RuntimeError("boom inside callable")
+
+    fake_eps = [
+        _FakeEntryPoint("my-addon", lambda: addon_dir),
+        _FakeEntryPoint("direct-addon", direct_dir),
+        _FakeEntryPoint("broken-load", ImportError("missing dependency")),
+        _FakeEntryPoint("broken-call", _broken_callable),
+        _FakeEntryPoint("not-a-dir", tmp_path / "does-not-exist"),
+        _FakeEntryPoint("../evil", lambda: addon_dir),
+    ]
+
+    monkeypatch.setattr(
+        "karu.docs.entry_points",
+        lambda *, group="": fake_eps if group == "karu.docs" else [],
+    )
+
+    docs = list_docs()
+    assert "my-addon/guide.md" in docs
+    assert "direct-addon/ref.md" in docs
+    assert "my-addon/notes.txt" not in docs
+    assert not any("evil" in d or "broken" in d for d in docs)
+
+    assert "UniqueEntryPointToken12345" in read_doc("my-addon/guide.md")
+    assert "DirectPathToken67890" in read_doc("direct-addon/ref.md")
+
+    with pytest.raises(FileNotFoundError):
+        read_doc("my-addon/missing.md")
+
+    hits = search_docs("UniqueEntryPointToken12345", limit=5)
+    assert len(hits) == 1
+    assert hits[0].doc == "my-addon/guide.md"
+    assert hits[0].heading == "My Addon Guide"
+
+    code, output = await _run_console(
+        ["docs:search", "DirectPathToken67890", "--limit=3"], standalone=True
+    )
+    assert code == 0, output
+    assert "direct-addon/ref.md" in output

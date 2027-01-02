@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, Protocol, overload
 
 from karu._internal.callables import await_if_needed
@@ -16,12 +17,18 @@ from karu.queue._job_options import (
     job_options_of,
     unset_options,
 )
-from karu.queue.contracts import UnknownJobError, validate_unique_for
+from karu.queue.contracts import (
+    DEFAULT_UNIQUE_FOR_SECONDS,
+    UnknownJobError,
+    validate_unique_for,
+)
 
 __all__ = [
     "FunctionJob",
+    "JobMeta",
     "JobRegistry",
     "job",
+    "job_meta",
     "job_middleware_of",
     "job_name_of",
     "job_options_of",
@@ -192,6 +199,43 @@ def job_name_of(job_cls_or_instance: Any) -> str:
     if isinstance(explicit, str) and explicit:
         return explicit
     return f"{target.__module__}.{target.__qualname__}"
+
+
+@dataclass(frozen=True, slots=True)
+class JobMeta:
+    """Typed metadata and normalized dispatch options attached to a ``@job``."""
+
+    name: str
+    queue: str | None = None
+    tries: int = 3
+    backoff: tuple[float, ...] = (1.0, 5.0, 30.0)
+    timeout: float | None = None
+    unique: bool = False
+    unique_for: float = DEFAULT_UNIQUE_FOR_SECONDS
+    debounce_for: float | None = None
+    max_wait: float | None = None
+    middleware: tuple[Any, ...] = ()
+    after_commit: bool = True
+    dont_retry: tuple[type[BaseException], ...] = ()
+
+
+def job_meta(job_cls_or_instance: Any) -> JobMeta:
+    """Return typed metadata and normalized dispatch options for a job."""
+    opts = job_options_of(job_cls_or_instance)
+    return JobMeta(
+        name=job_name_of(job_cls_or_instance),
+        queue=opts["queue"],
+        tries=opts["tries"],
+        backoff=opts["backoff"],
+        timeout=opts["timeout"],
+        unique=opts["unique"],
+        unique_for=opts["unique_for"],
+        debounce_for=opts["debounce_for"],
+        max_wait=opts["max_wait"],
+        middleware=opts["middleware"],
+        after_commit=opts["after_commit"],
+        dont_retry=opts["dont_retry"],
+    )
 
 
 class JobRegistry:

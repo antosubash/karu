@@ -13,9 +13,18 @@ import pytest
 from starlette.datastructures import Headers, UploadFile
 
 from karu import App, Options, Routes, StartupError
+from karu._internal.errors import ScopeError
 from karu.config import Config
 from karu.config.env import read_testing_env
-from karu.storage import MemoryDisk, S3Config, S3Disk, mount_storage_routes, store_upload
+from karu.storage import (
+    MemoryDisk,
+    S3Config,
+    S3Disk,
+    disk_download,
+    disk_file,
+    mount_storage_routes,
+    store_upload,
+)
 from karu.storage._s3_helpers import s3_errors, s3_not_found
 from karu.storage.contracts import StorageError
 from karu.testing import TestClient
@@ -190,3 +199,44 @@ def test_a_missing_bucket_says_so(wrapper: Any) -> None:
     ):
         raise FileNotFoundError("<Error><Code>NoSuchBucket</Code></Error>")
     assert failed.value.status_code == 500
+
+
+async def test_disk_file_and_disk_download_accept_disk_name_strings() -> None:
+    def routes(r: Any) -> None:
+        async def show(req: Any) -> Any:
+            return await disk_file("public", "docs/hello.txt", request=req)
+
+        async def dl(req: Any) -> Any:
+            return await disk_download("public", "docs/hello.txt", "greeting.txt", request=req)
+
+        r.get("/inline", show)
+        r.get("/download", dl)
+
+    app = _app(routes)
+    async with TestClient(app) as client:
+        async with app.scope():
+            app.storage.fake("public")
+            await app.storage.disk("public").put("docs/hello.txt", b"hello world")
+
+            inline_resp = await disk_file("public", "docs/hello.txt")
+            assert inline_resp.headers["x-content-type-options"] == "nosniff"
+            dl_resp = await disk_download("public", "docs/hello.txt", "greeting.txt")
+            assert "attachment" in dl_resp.headers["content-disposition"]
+            assert "greeting.txt" in dl_resp.headers["content-disposition"]
+
+            with pytest.raises(StorageError, match="not configured"):
+                await disk_file("missing", "docs/hello.txt")
+
+        r_inline = await client.get("/inline")
+        assert r_inline.status_code == 200
+        assert r_inline.text == "hello world"
+        assert r_inline.headers["x-content-type-options"] == "nosniff"
+
+        r_dl = await client.get("/download")
+        assert r_dl.status_code == 200
+        assert r_dl.text == "hello world"
+        assert "attachment" in r_dl.headers["content-disposition"]
+        assert "greeting.txt" in r_dl.headers["content-disposition"]
+
+    with pytest.raises(ScopeError, match=r"karu\.storage\.disk_download"):
+        await disk_download("public", "docs/hello.txt")

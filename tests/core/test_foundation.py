@@ -218,6 +218,42 @@ async def test_config_env_aggregation_immutability_and_scope(
         assert config.current() == test_cfg
 
 
+def test_env_non_underscored_aliases_match_underscored_getters() -> None:
+    env = config.Env(
+        {
+            "PORT": "8080",
+            "RATIO": "0.75",
+            "FEATURE": "yes",
+            "HOSTS": "a.example, b.example , ",
+            "PIPE_HOSTS": "x|y",
+            "BAD_INT": "nope",
+            "BAD_FLOAT": "nan",
+            "BAD_BOOL": "maybe",
+        }
+    )
+    assert env.int("PORT", default=8000) == 8080
+    assert env.int("MISSING_INT", default=8000) == 8000
+    assert env.int_("PORT", default=8000) == 8080
+
+    assert env.float("RATIO", default=1.0) == 0.75
+    assert env.float("MISSING_FLOAT", default=1.0) == 1.0
+    assert env.float_("RATIO", default=1.0) == 0.75
+
+    assert env.bool("FEATURE", default=False) is True
+    assert env.bool("MISSING_BOOL", default=True) is True
+    assert env.bool_("FEATURE", default=False) is True
+
+    assert env.list("HOSTS") == ("a.example", "b.example")
+    assert env.list("PIPE_HOSTS", sep="|") == ("x", "y")
+    assert env.list("MISSING_LIST", default=("d",)) == ("d",)
+    assert env.list_("HOSTS") == ("a.example", "b.example")
+
+    assert env.int("BAD_INT", default=42) == 42
+    assert env.float("BAD_FLOAT", default=1.5) == 1.5
+    assert env.bool("BAD_BOOL", default=False) is False
+    assert len(env.errors) == 3
+
+
 async def test_log_isolation_scrubber_daily_and_wrap(tmp_path: Path) -> None:
     stream_a = io.StringIO()
     stream_b = io.StringIO()

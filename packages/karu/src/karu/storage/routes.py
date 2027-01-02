@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from karu._internal.errors import PayloadTooLargeError
+from karu._internal.scope import require_app
 from karu.crypt.types import MissingKeyError
 from karu.routing.router import Router
 from karu.storage._range import format_etag, maybe_conditional_or_range, validate_media_type
@@ -85,8 +86,16 @@ def _with_charset(media_type: str) -> str:
     return media_type
 
 
+def _resolve_disk_arg(disk: Disk | str, caller: str, request: Request | None = None) -> Disk:
+    if not isinstance(disk, str):
+        return disk
+    if request is not None and request.app is not None:
+        return request.app.storage.disk(disk)
+    return require_app(caller).storage.disk(disk)
+
+
 async def disk_file(
-    disk: Disk,
+    disk: Disk | str,
     path: str,
     *,
     content_type: str | None = None,
@@ -94,13 +103,14 @@ async def disk_file(
     disposition: str = "inline",
     request: Request | None = None,
 ) -> Response:
-    """Stream a file from ``disk`` with sandbox CSP, ``nosniff``, ETag, and range support."""
+    """Stream a file from ``disk`` (a ``Disk`` or disk name) with CSP, ``nosniff``, and ranges."""
+    resolved = _resolve_disk_arg(disk, "karu.storage.disk_file", request)
     norm = normalize_storage_path(path)
-    meta = await disk.stat(norm)
+    meta = await resolved.stat(norm)
     media_type = _with_charset(validate_media_type(content_type or meta.content_type))
     headers = _security_headers(
-        public=_is_public(disk),
-        cache_control=str(getattr(disk, "cache_control", "")),
+        public=_is_public(resolved),
+        cache_control=str(getattr(resolved, "cache_control", "")),
         size=meta.size,
         filename=filename,
         disposition=disposition,
@@ -108,25 +118,26 @@ async def disk_file(
         last_modified=meta.last_modified,
     )
     if request is not None:
-        conditional = maybe_conditional_or_range(disk, norm, meta, media_type, headers, request)
+        conditional = maybe_conditional_or_range(resolved, norm, meta, media_type, headers, request)
         if conditional is not None:
             return conditional
-    return stream(disk.get_stream(norm), media_type=media_type, headers=headers)
+    return stream(resolved.get_stream(norm), media_type=media_type, headers=headers)
 
 
 async def disk_download(
-    disk: Disk,
+    disk: Disk | str,
     path: str,
     filename: str | None = None,
     *,
     content_type: str | None = None,
     request: Request | None = None,
 ) -> Response:
-    """Stream a file from ``disk`` as a safe attachment download."""
+    """Stream a file from ``disk`` (a ``Disk`` or disk name) as a safe attachment download."""
+    resolved = _resolve_disk_arg(disk, "karu.storage.disk_download", request)
     norm = normalize_storage_path(path)
     download_name = filename if filename is not None else PurePosixPath(norm).name
     return await disk_file(
-        disk,
+        resolved,
         norm,
         content_type=content_type,
         filename=download_name,

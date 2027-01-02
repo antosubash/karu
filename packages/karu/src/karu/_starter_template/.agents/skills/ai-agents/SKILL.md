@@ -50,6 +50,7 @@ async def order_status(number: int) -> str:
 ```
 
 - `ai.Karu()` resolves `AI_MODEL`, `.env` provider keys, `AI_TIMEOUT`, and per-`App` OpenTelemetry spans at run time, so one agent can be shared safely across apps and parallel tests.
+- When combining `@agent.tool` with `capabilities=[ai.Karu(), ...]`, explicitly annotate the agent as `Agent[None, Output]` (or use `@agent.tool_plain`) so `ty` infers the dependency type cleanly.
 - The model chooses a tool's arguments from what the visitor writes: check in every tool what `auth.require_user(User)` may see or change. Instructions are not an access check. In a job or command, set the user with `with auth.with_user(user):`.
 - Run inside any active `UnitScope` (handler, job, command, or `app.scope()`): `result = await support.run("Where is order 7?")`.
 - If a run starts inside an open DB transaction, its tools execute sequentially on that connection.

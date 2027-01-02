@@ -43,7 +43,7 @@ A **module** is everything one resource needs, spread over the standard folders 
 | Template | `resources/views/pages/posts/index.html` | `"pages/posts/index"` in the handler | |
 | Test | `tests/feature/test_posts.py` | one file, or more, for each handler file | |
 
-There is no `utils`, `helpers`, `common` or `policies` folder. Shared clients and settings go in `app/services.py`, and steps that more than one caller needs go in `app/actions/`.
+There is no `utils`, `helpers`, `common` or `policies` folder. Shared clients, typed settings, `Setting(...)` definitions, and `MLPackage` specs go in `app/services.py`, and steps that more than one caller needs go in `app/actions/`.
 
 ## Rules
 

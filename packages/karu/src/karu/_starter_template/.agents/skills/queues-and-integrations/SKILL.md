@@ -21,6 +21,7 @@ Read `async-and-operations.md`, `workflows.md`, and `integrations-and-io.md` ins
 - **Model events:** `Created`/`Updated`/... are generic (`event.model`); filter with `isinstance(event.model, Account)` or use `after_create()`-style hook methods on the model. Bulk inserts fire none.
 - **Tasks:** Structured concurrency over `asyncio.TaskGroup`: `Group`, `both`, `each`, `first`, `go`, `map`, `run`, `sleep`, `timeout`.
 - **Ticks:** Define periodic background loops with `Tick` / `TickRunner`, register on `Options(ticks=[...])` or `registrar.ticks(...)`, managed by `app.start_ticks()` / `await app.stop_ticks()`.
+- **Lottery (`karu.lottery`):** `karu.lottery.odds(1, 10).winner(...).choose()` (control deterministically in tests with `with karu.lottery.always_win():` / `karu.lottery.always_lose():` or `client.lottery([...])`).
 
 ## Queues (`karu.queue`)
 

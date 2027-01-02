@@ -248,7 +248,7 @@ Access the per-app `Generator` via `app.urls` (or `request.app.url_for(...)` / `
 
 Low-level helpers exported by `karu.urls`: `EXPIRES_PARAM`, `SIGNATURE_PARAM`, `SIGNED_URL_DOMAIN`, `RouteResolver`, `canonical_message`, `sign_bytes`, `verify`.
 
-Protect signed routes with `karu.middleware.ValidateSignature`:
+Protect signed routes with `ValidateSignature` (imported from `karu.middleware`, not `karu.urls`):
 
 ```python
 from datetime import timedelta
@@ -361,22 +361,44 @@ Other exports in `karu.middleware`:
 For staging, preview, or pre-launch deployments, prepend `SiteLock` to `stacks.global_` so visitors must enter a shared password before any route, login redirect, or API endpoint is reachable:
 
 ```python
-from karu.config import read_env
-from karu.middleware import SiteLock
+# app/services.py
+from dataclasses import dataclass
+from typing import Self
 
-env = read_env()
+from karu import services_of
+from karu.config import Env, SecretStr
 
 
-def middleware(stacks):
+@dataclass(slots=True)
+class Services:
+    site_lock_password: SecretStr
+
+    @classmethod
+    def build(cls, env: Env) -> Self:
+        return cls(site_lock_password=env.secret("SITE_LOCK_PASSWORD"))
+
+
+def services() -> Services:
+    return services_of(Services)
+
+
+# app/bootstrap.py
+from app.services import services
+from karu.config import Config
+from karu.middleware import MiddlewareStacks, SiteLock
+
+
+def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:
+    del cfg
     stacks.global_.prepend(
         SiteLock(
-            password=env.secret("SITE_LOCK_PASSWORD"),  # off when empty
+            password=lambda _r: services().site_lock_password,  # off when empty
             message="Private staging preview.",
         )
     )
 ```
 
-`SiteLock` is off by default when `password`, `password_hash`, or `setting_key` resolves to an empty value (pass `enabled=True` to fail closed if the secret is missing). It supports Argon2id/bcrypt hashes via `app.hasher`, constant-time plaintext secrets, and live runtime `karu.settings` via `setting_key=`. Unlocked visitors receive an AES-256-GCM encrypted `HttpOnly` + `SameSite=Lax` cookie bound to the active credential fingerprint (so rotating the password immediately invalidates existing cookies) and server-side expiry via `karu.dates.now()`. Locked browser requests receive a self-contained mobile-first unlock page themed with `/_karu/theme.css` (`Cache-Control: no-store`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `noindex`), JSON/API requests receive `403 {"error": "Site is locked."}`, and Inertia requests receive `409` with `X-Inertia-Location`. Unlock `POST` requests enforce same-origin checks (`Sec-Fetch-Site` / `Origin` / `Referer`), per-IP rate limiting via `app.rate_limiter`, and `is_safe_redirect()` on the `next` target. Default exempt paths are `DEFAULT_SITE_LOCK_EXEMPT` (`("/up", "/ready", "/_karu/")`). In tests, call `await client.unlock_site("...")` on `TestClient`.
+`SiteLock` is off by default when `password`, `password_hash`, or `setting_key` resolves to an empty value (pass `enabled=True` to fail closed if the secret is missing). It supports Argon2id/bcrypt hashes via `app.hasher`, constant-time plaintext secrets, and live runtime `karu.settings` via `setting_key=`. Unlocked visitors receive an AES-256-GCM encrypted `HttpOnly` + `SameSite=Lax` cookie bound to the active credential fingerprint (so rotating the password immediately invalidates existing cookies) and server-side expiry via `karu.dates.now()`. Locked browser requests return HTTP `403` with a self-contained mobile-first unlock page themed with `/_karu/theme.css` (`Cache-Control: no-store`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `noindex`), wrong passwords return `422`, JSON/API requests receive `403 {"error": "Site is locked."}`, and Inertia requests receive `409` with `X-Inertia-Location`. Unlock `POST` requests enforce same-origin checks (`Sec-Fetch-Site` / `Origin` / `Referer`), per-IP rate limiting via `app.rate_limiter`, and `is_safe_redirect()` on the `next` target. Default exempt paths are `DEFAULT_SITE_LOCK_EXEMPT` (`("/up", "/ready", "/_karu/")`). In tests, call `await client.unlock_site("...")` on `TestClient`.
 
 ### Pages that caches can share
 

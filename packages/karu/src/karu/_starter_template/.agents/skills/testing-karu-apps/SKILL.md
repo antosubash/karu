@@ -34,7 +34,7 @@ async with TestClient(app) as client:
   - `with client.as_browser():` sends browser `Accept: text/html` so auth redirects and form errors match browser flows (default `TestClient` sends `*/*` and gets API `401`/`422`).
   - `with client.acting_as(user):` (or `client.acting_as(user, scopes=["..."])`) authenticates requests without a login round trip.
   - **Sessions & CSRF just work:** the cookie jar treats `http://localhost` as a secure context (like browsers), so `Secure` session cookies come back and form POSTs with `_token` or the `X-XSRF-TOKEN` header pass. A non-loopback `http://` `base_url` drops them with a `UserWarning`. Use `with client.without_csrf():` only when testing non-CSRF behavior in isolation.
-- **Inertia visits:** `await client.inertia().get("/")` sends `X-Inertia` + the current `X-Inertia-Version` (a stale/missing version gives `409`); `client.inertia(component="Posts", only=["posts"])` makes partial reloads.
+- **Inertia visits:** `await client.inertia().get("/")` sends `X-Inertia` + the current `X-Inertia-Version` (a stale/missing version gives `409`); `client.inertia(component="Posts", only=["posts"])` makes partial reloads. State-changing calls (`client.inertia().post/put/patch/delete(...)`) automatically mirror the `XSRF-TOKEN` cookie into `X-XSRF-TOKEN` once a session cookie exists (pass `csrf=False` to test CSRF rejection, which returns a `303` redirect with `X-Karu-Reason: csrf-token-mismatch` when `InertiaMiddleware(render_errors=True)` has a return URL, or `419` otherwise).
 - **SSE / streams:** `async with client.stream("GET", "/events") as res: async for ev in res.sse(): ...` reads endless streams incrementally.
 
 ## `TestResponse` & Inertia Assertions

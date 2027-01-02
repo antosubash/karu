@@ -8,6 +8,7 @@ from typing import Any
 
 from karu._boot_cache import build_cache, validate_cache_config
 from karu._boot_reporter import AppErrorReporter
+from karu._internal.callables import call_with_accepted
 from karu._internal.clock import AppClockProxy
 from karu._internal.redis_config import configured_urls
 from karu.config._paths import db_url_problem
@@ -144,7 +145,7 @@ def build_social(app: Any) -> Any:
     from karu.auth.social.providers import SocialManager
 
     opt = app.options.social_providers
-    providers = opt(app.config) if callable(opt) else opt
+    providers = call_with_accepted(opt, app.config, app.env) if callable(opt) else opt
     return SocialManager(providers or None)
 
 

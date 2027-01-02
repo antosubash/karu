@@ -467,3 +467,29 @@ async def test_route_and_schedule_list_no_truncation_and_json() -> None:
         assert len(sched_data) == 1
         assert sched_data[0]["name"] == "ops-daily-digest-notification"
         assert "T" in sched_data[0]["next_due"]
+
+
+async def test_storage_disk_scope_facade_and_web_uploadfile_export() -> None:
+    from starlette.datastructures import UploadFile as StarletteUploadFile
+
+    import karu.storage as storage
+    from karu._internal.errors import ScopeError
+    from karu.storage import MemoryDisk
+    from karu.web import UploadFile
+
+    assert UploadFile is StarletteUploadFile
+
+    with pytest.raises(ScopeError):
+        storage.disk()
+
+    default_disk = MemoryDisk()
+    exports_disk = MemoryDisk()
+    opts = Options(
+        env=read_testing_env(),
+        disks={"local": default_disk, "exports": exports_disk},
+    )
+    async with TestClient(opts) as client, client.scope():
+        assert storage.disk() is default_disk
+        assert storage.disk("exports") is exports_disk
+        await storage.disk("exports").put("report.txt", b"hello")
+        assert await exports_disk.get("report.txt") == b"hello"

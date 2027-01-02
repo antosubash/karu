@@ -40,10 +40,12 @@ class StartupError(KaruError, ExceptionGroup[Exception]):
         items: tuple[Exception, ...]
         if isinstance(errors, str):
             items = (ValueError(errors),)
+        elif isinstance(errors, StartupError):
+            items = _flatten_startup_errors(errors.errors)
         elif isinstance(errors, Exception):
             items = (errors,)
         else:
-            items = tuple(errors)
+            items = _flatten_startup_errors(errors)
         return super().__new__(cls, _startup_message(items), items)
 
     def __init__(self, errors: str | Exception | Iterable[Exception], /) -> None:
@@ -61,6 +63,16 @@ class StartupError(KaruError, ExceptionGroup[Exception]):
 
     def __reduce__(self) -> tuple[Any, ...]:
         return (type(self), (self.exceptions,))
+
+
+def _flatten_startup_errors(errors: Iterable[Exception]) -> tuple[Exception, ...]:
+    flat: list[Exception] = []
+    for err in errors:
+        if isinstance(err, StartupError):
+            flat.extend(_flatten_startup_errors(err.errors))
+        else:
+            flat.append(err)
+    return tuple(flat)
 
 
 def _startup_message(errors: Sequence[Exception]) -> str:

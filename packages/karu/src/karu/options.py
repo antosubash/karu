@@ -113,9 +113,11 @@ class Options:
     ) = None
     session_store: Any = None
     users: Any = None
-    social_providers: Mapping[str, Any] | Callable[[Config], Mapping[str, Any]] = field(
-        default_factory=dict
-    )
+    social_providers: (
+        Mapping[str, Any]
+        | Callable[[Config], Mapping[str, Any]]
+        | Callable[[Config, Env], Mapping[str, Any]]
+    ) = field(default_factory=dict)
     password_rule: Any = None
     brand: Brand | Callable[[Config], Brand] | None = None
     pwa: PWA | Callable[[Config], PWA | None] | None = None

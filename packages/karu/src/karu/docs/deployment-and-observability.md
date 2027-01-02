@@ -388,7 +388,11 @@ app = App(options)
 def record_checkout() -> None:
     metrics = require_app().metrics
     if metrics is not None:
-        metrics.counter("app_checkouts_total", "Completed checkouts").inc()
+        metrics.counter(
+            "app_checkouts_total",
+            "Completed checkouts",
+            label_names=("outcome",),
+        ).inc(outcome="ok")
 ```
 
 - Built-in metrics automatically track `karu_http_requests_total`, `karu_http_request_duration_seconds`, `karu_http_requests_in_flight`, DB connection pool gauges, `karu_queue_jobs_total` (by `queue` and `status`: `dispatched`, `processed`, `failed`), `karu_queue_depth` (the waiting and delayed jobs of each queue on the default connection), and `karu_queue_failed_jobs`, the number of failed jobs that a queue connection has stored.

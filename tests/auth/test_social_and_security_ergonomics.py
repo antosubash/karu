@@ -347,3 +347,81 @@ async def test_client_cookies_snapshot_and_expiry() -> None:
         assert c.cookies["pref"] == "compact"
         c.travel(timedelta(seconds=61))
         assert c.cookies == {"pref": "compact"}
+
+
+async def test_social_manager_typed_driver_and_two_arg_options_factory() -> None:
+    from karu.auth.social import OIDCProvider
+    from karu.config import Config, Env
+
+    seen_env: list[str] = []
+
+    def build_providers(cfg: Config, env: Env) -> dict[str, OAuthProvider]:
+        seen_env.append(env.string("OIDC_ISSUER", ""))
+        return {
+            "oidc": OIDCProvider(
+                issuer=env.string("OIDC_ISSUER", "https://idp.example.test"),
+                client_id="cid",
+                client_secret="sec",
+                redirect_uri=f"{cfg.app.url}/auth/oidc/callback",
+            ),
+            "google": GoogleProvider(
+                OAuthConfig("gid", SecretStr("gsec"), f"{cfg.app.url}/auth/google/callback")
+            ),
+        }
+
+    def web_routes(router: Router) -> None:
+        async def oidc_login(request: Request) -> Response:
+            provider = request.app.social.driver("oidc", OIDCProvider)
+            return await provider.redirect(request)
+
+        router.middleware(EncryptCookies(), StartSession(MemorySessionStore())).get(
+            "/auth/oidc", oidc_login
+        )
+
+    opts = Options(
+        env=read_testing_env(
+            {
+                "APP_KEY": generate_key(),
+                "APP_URL": "https://app.example.test",
+                "OIDC_ISSUER": "https://sso.example.test",
+            }
+        ),
+        routes=Routes(web=web_routes),
+        social_providers=build_providers,
+    )
+    async with TestClient(opts, base_url="https://app.example.test") as client:
+        oidc = client.app.social.driver("oidc", OIDCProvider)
+        assert isinstance(oidc, OIDCProvider)
+        assert seen_env == ["https://sso.example.test"]
+
+        with pytest.raises(TypeError, match="OIDCProvider"):
+            client.app.social.driver("google", OIDCProvider)
+
+        with client.fake_http() as fake:
+            fake.fake(
+                "https://sso.example.test/.well-known/openid-configuration",
+                HttpFake.response(
+                    json={
+                        "issuer": "https://sso.example.test",
+                        "authorization_endpoint": "https://sso.example.test/authorize",
+                        "token_endpoint": "https://sso.example.test/token",
+                        "jwks_uri": "https://sso.example.test/jwks",
+                    }
+                ),
+            )
+            resp = await client.get("/auth/oidc")
+            resp.assert_status(302)
+            assert resp.headers["location"].startswith("https://sso.example.test/authorize")
+
+    # 1-arg Callable[[Config], ...] remains backward compatible
+    one_arg_app = karu.App(
+        Options(
+            env=read_testing_env(
+                {"APP_KEY": generate_key(), "APP_URL": "https://app.example.test"}
+            ),
+            social_providers=lambda cfg: {
+                "google": GoogleProvider(OAuthConfig("gid", SecretStr("gsec"), f"{cfg.app.url}/cb"))
+            },
+        )
+    )
+    assert isinstance(one_arg_app.social.driver("google"), GoogleProvider)

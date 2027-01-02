@@ -60,7 +60,7 @@ Structured concurrency helpers built on `asyncio.TaskGroup`:
 
 ## Cache (`karu.cache`)
 
-Supported `CACHE_DRIVER` values are `memory` (default), `database`, `file`, `failover` (uses Redis as primary when configured, requiring `karu[redis]`, else `FileStore`), `discard`, and `redis` (requires `karu[redis]`). For the full `app.cache` repository API (`remember`, `flexible`, `memo`, stores, and failover details), see [Cache & Redis](validation-and-security.md#cache-karucache--redis-karuredis). For `CACHE_DRIVER=database`, Karu does not auto-provision tables or ship a `cache:table` command — register `cache_migration()` (from `karu.cache`) or call `create_cache_tables(s)` in a migration:
+Read-through caching is a one-liner via `stats = await request.app.cache.remember("dashboard:stats", 300, compute_stats)`. Supported `CACHE_DRIVER` values are `memory` (default), `database`, `file`, `failover` (uses Redis as primary when configured, requiring `karu[redis]`, else `FileStore`), `discard`, and `redis` (requires `karu[redis]`). For the full `app.cache` repository API (`remember`, `flexible`, `memo`, stores, and failover details), see [Cache & Redis](validation-and-security.md#cache-karucache--redis-karuredis). For `CACHE_DRIVER=database`, Karu does not auto-provision tables or ship a `cache:table` command — register `cache_migration()` (from `karu.cache`) or call `create_cache_tables(s)` in a migration:
 
 ```python
 from karu.cache import create_cache_tables

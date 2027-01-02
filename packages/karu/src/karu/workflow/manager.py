@@ -273,13 +273,14 @@ class WorkflowManager:
         await self._store.record_signal(run_id, sig_name, payload, now=self._now())
         await self._wake_if_waiting(run_id, signal=sig_name)
 
-    async def cancel(self, run_id: str) -> WorkflowRun:
+    async def cancel(self, run_id: str, reason: str | None = None) -> WorkflowRun:
         """Cancel a non-terminal workflow run and notify its parent if any."""
         ts = self._now()
         updated = await self._store.transition_status(
             run_id,
             "cancelled",
             expected_statuses=("pending", "running", "waiting"),
+            error=reason,
             wake_at=None,
             waiting_signal=None,
             completed_at=ts,

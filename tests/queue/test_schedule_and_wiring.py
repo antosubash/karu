@@ -357,6 +357,7 @@ def test_builtin_command_registration_boundaries() -> None:
     standalone_names = {cmd.name for cmd in standalone_commands()}
     assert standalone_names == {
         "agents:update",
+        "docs:read",
         "docs:search",
         "help",
         "info",

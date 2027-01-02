@@ -36,6 +36,12 @@ class I18nExtractCommand:
             default=False,
             help="Also generate or update karu.po with Karu's own framework messages.",
         ),
+        click.Option(
+            ["--with-packages"],
+            is_flag=True,
+            default=False,
+            help="Also include untranslated messages from installed packages in messages.po.",
+        ),
     )
 
     async def handle(self, c: ConsoleContext) -> int:
@@ -56,6 +62,7 @@ class I18nExtractCommand:
                     c.error(problem)
                 c.error("Nothing was updated: fix these files first.")
                 return 1
+            with_packages = bool(c.params["with_packages"])
             overrides = package_texts(c.app.translations)
             for locale in locales:
                 english = is_english(locale)
@@ -63,7 +70,7 @@ class I18nExtractCommand:
                     messages, keep = found, ()
                     if domain == MESSAGES_DOMAIN:
                         keep = overrides
-                        if not english:
+                        if with_packages and not english:
                             wanted = {(m.context, m.msgid) for m in found}
                             gaps = package_gaps(c.app.translations, locale)
                             messages = [

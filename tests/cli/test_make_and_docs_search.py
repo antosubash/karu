@@ -220,3 +220,80 @@ async def test_entry_point_docs_discovery_read_search_and_error_handling(
     )
     assert code == 0, output
     assert "direct-addon/ref.md" in output
+
+    read_code, read_out = await _run_console(["docs:read", "my-addon/guide.md"], standalone=True)
+    assert read_code == 0, read_out
+    assert "UniqueEntryPointToken12345" in read_out
+
+
+@pytest.mark.docs
+async def test_docs_read_command_sections_and_errors() -> None:
+    from karu.docs import extract_doc_sections
+
+    sample = (
+        "# Top Guide\n\nIntro\n\n"
+        "## Auth\nAuth overview.\n\n"
+        "### Auth Tokens\nToken details.\n\n"
+        "```python\n## Not a heading\n```\n\n"
+        "## Storage\nStorage details.\n"
+    )
+    sections, headings = extract_doc_sections(sample, "auth")
+    assert len(sections) == 1
+    assert "Auth overview." in sections[0]
+    assert "### Auth Tokens" in sections[0]
+    assert "## Storage" not in sections[0]
+    assert "## Not a heading" not in headings
+
+    missing_sections, all_headings = extract_doc_sections(sample, "nonexistent")
+    assert missing_sections == []
+    assert all_headings == ["# Top Guide", "## Auth", "### Auth Tokens", "## Storage"]
+
+    # Full core doc via standalone console
+    code, full_out = await _run_console(["docs:read", "testing.md"], standalone=True)
+    assert code == 0, full_out
+    assert "TestClient" in full_out
+
+    # Section filtering (case-insensitive) via standalone console
+    sec_code, sec_out = await _run_console(
+        ["docs:read", "testing.md", "--section", "testclient"], standalone=True
+    )
+    assert sec_code == 0, sec_out
+    assert "TestClient" in sec_out
+    assert len(sec_out) < len(full_out)
+
+    # Missing section prints available headings and exits non-zero
+    bad_sec_code, bad_sec_out = await _run_console(
+        ["docs:read", "testing.md", "--section", "zzzz_no_such_section"], standalone=True
+    )
+    assert bad_sec_code == 1
+    assert "No section matching" in bad_sec_out
+    assert "Available headings:" in bad_sec_out
+
+    # Missing doc prints available docs (and close match) and exits non-zero
+    missing_code, missing_out = await _run_console(["docs:read", "testing"], standalone=True)
+    assert missing_code == 1
+    assert "Available docs:" in missing_out
+    assert "testing.md" in missing_out
+
+    # Also registered on app Console (default_commands)
+    app_code, app_out = await _run_console(
+        ["docs:read", "testing.md", "--section", "TestClient"], standalone=False
+    )
+    assert app_code == 0, app_out
+    assert "TestClient" in app_out
+
+
+@pytest.mark.docs
+def test_cli_entrypoint_docs_read() -> None:
+    from click.testing import CliRunner
+
+    from karu.cli import main
+
+    runner = CliRunner()
+    sec_res = runner.invoke(main, ["docs:read", "testing.md", "--section", "testclient"])
+    assert sec_res.exit_code == 0, sec_res.output
+    assert "TestClient" in sec_res.output
+
+    missing_res = runner.invoke(main, ["docs:read", "does-not-exist.md"])
+    assert missing_res.exit_code == 1
+    assert "Available docs:" in missing_res.output

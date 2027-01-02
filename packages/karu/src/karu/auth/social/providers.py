@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, overload
 
 import httpx2
 
@@ -134,8 +134,19 @@ class SocialManager:
     def names(self) -> tuple[str, ...]:
         return tuple(self._providers)
 
-    def driver(self, name: str) -> OAuthProvider:
+    @overload
+    def driver(self, name: str, provider_type: None = None) -> OAuthProvider: ...
+
+    @overload
+    def driver[T](self, name: str, provider_type: type[T]) -> T: ...
+
+    def driver[T](self, name: str, provider_type: type[T] | None = None) -> OAuthProvider | T:
         provider = self._providers.get(name)
         if provider is None:
             raise OAuthError("Unknown social OAuth provider: '{name}'.", values={"name": name})
+        if provider_type is not None and not isinstance(provider, provider_type):
+            raise TypeError(
+                f"Expected social provider {name!r} of type {provider_type.__name__}, "
+                f"got {type(provider).__name__}."
+            )
         return provider

@@ -15,6 +15,8 @@ from karu.testing._sse import SSEParser, split_lines
 __all__ = ["TestResponse"]
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
+_HTML_NOISE_RE = re.compile(r"<(style|script)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+_HTML_BODY_RE = re.compile(r"<body\b[^>]*>(.*?)</body>", re.IGNORECASE | re.DOTALL)
 _WS_RE = re.compile(r"\s+")
 _MISSING: Any = object()
 
@@ -22,6 +24,16 @@ _MISSING: Any = object()
 def _strip_html(raw: str) -> str:
     unescaped = html.unescape(_HTML_TAG_RE.sub(" ", raw))
     return _WS_RE.sub(" ", unescaped).strip()
+
+
+def _extract_html_error(raw: str, *, limit: int = 300) -> str:
+    """Return a concise plain-text summary of an HTML error page, skipping style/script blocks."""
+    cleaned = _HTML_NOISE_RE.sub(" ", raw)
+    body_match = _HTML_BODY_RE.search(cleaned)
+    text = _strip_html(body_match.group(1)) if body_match is not None else ""
+    if not text:
+        text = _strip_html(cleaned)
+    return (text or raw)[:limit]
 
 
 class TestResponse(JsonAssertions):
@@ -74,11 +86,17 @@ class TestResponse(JsonAssertions):
             if (value := hdrs.get(name)) is not None:
                 parts.append(f"{name.title()}: {value}")
         try:
-            body = self._response.text[:300]
+            raw_text = self._response.text
         except httpx2.ResponseNotRead:
-            body = ""
-        if body:
-            parts.append(f"Body: {body!r}")
+            raw_text = ""
+        if raw_text:
+            content_type = hdrs.get("content-type", "").lower()
+            if self._response.status_code >= 400 and "text/html" in content_type:
+                body = _extract_html_error(raw_text)
+            else:
+                body = raw_text[:300]
+            if body:
+                parts.append(f"Body: {body!r}")
         if self._hint is not None:
             parts.append(f"Hint: {self._hint}")
         return f" [{'; '.join(parts)}]" if parts else ""

@@ -22,6 +22,7 @@ Every command supports:
 | --- | --- | --- |
 | `new` | `<name> [--dir=<path>] [--force] [--api \| --jinja] [--auth] [--admin] [--teams] [--db=sqlite\|postgres] [--redis] [--no-git] [--karu-source=<src>]` | Scaffold a new Karu application |
 | `docs:search` | `<query...> [--limit=10]` | Search bundled version-matched Markdown documentation |
+| `docs:read` | `<doc> [--section=<query>]` | Read a bundled or add-on Markdown guide (optionally filtered to matching heading section(s)) |
 | `key:generate` | `[--show] [--env-file=<path>] [--force]` | Generate a 256-bit base64 `APP_KEY` |
 | `agents:update` | `[--force]` | Update an app's `AGENTS.md` and agent skills after an [upgrade](getting-started.md#upgrading). An `AGENTS.md` you changed is kept, with the new text in `AGENTS.md.new` |
 | `info` | — | Display framework version and app settings (`.env` path, masked DB URL, drivers, route count) |
@@ -44,7 +45,7 @@ Every command supports:
 | `feature:purge` | `[names...]` | Purge stored feature flag values and overrides |
 | `feature:override` | `<name> <on\|off>` | Give every check of a flag one answer (needs `FEATURE_STORE=database`) |
 | `feature:reset` | `<name>` | Remove the override of a flag |
-| `i18n:extract` | `[locales...] [--with-framework]` | Extract translatable strings into `locales/<locale>/LC_MESSAGES/*.po` (`--with-framework` also writes `LC_MESSAGES/karu.po`) |
+| `i18n:extract` | `[locales...] [--with-framework] [--with-packages]` | Extract translatable strings into `locales/<locale>/LC_MESSAGES/*.po` (`--with-framework` also writes `LC_MESSAGES/karu.po`; `--with-packages` includes untranslated package strings) |
 | `i18n:check` | `[locales...]` | Fail if any translation is missing or has mismatched placeholders |
 | `search:import` | `[index] [--chunk=<n>]` | Bulk-index registered searchable models |
 | `search:flush` | `[index]` | Remove all documents from one or all search indexes |

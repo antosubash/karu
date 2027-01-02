@@ -84,12 +84,18 @@ def current_user_id() -> object:
 async def resolve_session_user(request: Any) -> Any | None:
     """Return ``auth.user()``, else bind the session's user via the App ``users`` provider."""
     from karu.auth.guard import SessionGuard
-    from karu.auth.via import user
+    from karu.auth.via import ACT_AS_TOKEN_SCOPE_KEY, ACT_AS_USER_SCOPE_KEY, user
 
     found = user()
     users = getattr(getattr(request, "app", None), "users", None)
+    by_session = False
     if found is None and users is not None and current_unit() is not None:
         found = await SessionGuard(users).authenticate_request(request)
+        by_session = (
+            request.scope.get(ACT_AS_TOKEN_SCOPE_KEY) is None and request.session is not None
+        )
+    if found is None and not by_session:
+        found = request.scope.get(ACT_AS_USER_SCOPE_KEY)
     return found
 
 

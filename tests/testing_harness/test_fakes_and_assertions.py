@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
 
 from karu import App, Options, Routes, httpclient
+from karu.config import read_testing_env
 from karu.queue import Job, MemoryDriver, QueueManager
 from karu.testing import HttpFake, QueueFake, TestClient
 from karu.web import Request
@@ -151,3 +153,63 @@ async def test_response_assert_unprocessable() -> None:
         ok_res = await client.get("/api/ok")
         with pytest.raises(AssertionError, match="Expected HTTP status 422, got 200"):
             ok_res.assert_unprocessable()
+
+
+# ---------------------------------------------------------------------------
+# 4. TestResponse.diagnostics() HTML 500 error extraction
+# ---------------------------------------------------------------------------
+
+
+async def test_diagnostics_extracts_readable_html_error_summary() -> None:
+    def _routes(r: Any) -> None:
+        async def boom(req: Request) -> Any:
+            del req
+            raise RuntimeError("database connection refused on shard-7")
+
+        r.get("/boom", boom)
+
+    app = App(Options(env=read_testing_env({"APP_DEBUG": "true"}), routes=Routes(web=_routes)))
+    async with TestClient(app) as client:
+        res = await client.get("/boom")
+        with pytest.raises(AssertionError) as ei:
+            res.assert_ok()
+        msg = str(ei.value)
+        assert "RuntimeError" in msg
+        assert "database connection refused on shard-7" in msg
+        assert "<style>" not in msg
+
+
+# ---------------------------------------------------------------------------
+# 5. HttpFake.response() positional status & body=None
+# ---------------------------------------------------------------------------
+
+
+def test_http_fake_response_accepts_positional_status_and_none_body() -> None:
+    from karu.testing.httpclient import HttpFake
+
+    res_json = HttpFake.response({"ok": True}, 202)
+    assert res_json.status_code == 202
+    assert res_json.json() == {"ok": True}
+
+    res_empty = HttpFake.response(None, 204)
+    assert res_empty.status_code == 204
+    assert res_empty.text == ""
+
+    res_text = HttpFake.response("created", 201)
+    assert res_text.status_code == 201
+    assert res_text.text == "created"
+
+
+# ---------------------------------------------------------------------------
+# 6. contract_app_structure allows app/settings.py
+# ---------------------------------------------------------------------------
+
+
+def test_contract_app_structure_allows_top_level_settings(tmp_path: Path) -> None:
+    from karu.testing.contracts import contract_app_structure
+
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "app" / "settings.py").write_text("SETTINGS = ()\n", encoding="utf-8")
+    app = App(Options(env=read_testing_env(), base_path=tmp_path))
+    contract_app_structure(app)

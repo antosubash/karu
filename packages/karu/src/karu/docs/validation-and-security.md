@@ -195,6 +195,28 @@ A request is refused with a `400` when its keys contradict each other (`user` an
 
 `mimes=` uses exact MIME matching: allowing `"text/plain"` accepts plain text only, not `.csv`/`.md`/`.html`/`.svg`/`.js` or HTML/SVG/XML payloads disguised with a `.txt` extension. List every text type you want to allow (e.g. `mimes=("text/plain", "text/csv")`). Other formats are rejected when `mimes=` is set — validate them with `extensions=` only, or a `Custom` rule.
 
+### Encrypted values (`karu.crypt.Encrypted[T]`)
+
+`Encrypted[T]` works directly inside Pydantic `BaseModel` schemas (without `arbitrary_types_allowed=True`) as well as ORM columns (`orm.EncryptedText(Encrypted)`):
+
+```python
+from pydantic import MISSING, BaseModel
+from karu.crypt import Encrypted
+
+
+class UpdateIntegration(BaseModel):
+    api_key: Encrypted[str] | MISSING = MISSING
+
+
+# Read the inner plaintext via .value (unlike SecretStr.get_secret_value())
+if form.api_key is not MISSING:
+    raw_key = form.api_key.value
+```
+
+- **Access:** Read the unwrapped value with `.value` (distinct from `SecretStr.get_secret_value()`). `repr()` and `str()` always redact it to `"**********"`.
+- **Partial updates:** Combine with `pydantic.MISSING` (`Encrypted[str] | MISSING = MISSING`) so omitted `PATCH` fields stay untouched.
+- **Fail-closed JSON & OpenAPI:** Serializing an `Encrypted[T]` to JSON fails closed instead of leaking plaintext (`PydanticSerializationError` from `model_dump(mode="json")` / `model_dump_json()`, `TypeError` from Karu's JSON encoder), and JSON Schema / OpenAPI emits `"format": "password"` and `"writeOnly": true`.
+
 ## Sessions & CSRF (`karu.session`)
 
 Exports:
@@ -478,7 +500,7 @@ def register(r: Registrar) -> None:
 
 ## Social OAuth2 (`karu.auth.social`)
 
-Install `karu[social]` (Authlib). Register providers on `Options(social_providers={...})` and access via `app.social`:
+Install `karu[social]` (Authlib). Register providers on `Options(social_providers={...})` (accepts a mapping, `Callable[[Config], Mapping]`, or `Callable[[Config, Env], Mapping]`) and access via `app.social.driver("google")` or typed `app.social.driver("oidc", OIDCProvider)`:
 
 - Providers: `GitHubProvider`, `GoogleProvider`, `MicrosoftProvider`, `OIDCProvider`.
 - Core types: `SocialManager`, `OAuthConfig`, `OAuthError`, `OAuthProvider`, `OIDCDiscovery`, `SecretStr`, `SocialUser`, `validate_oauth_url`, `PENDING_LOGIN_SESSION_KEY`.

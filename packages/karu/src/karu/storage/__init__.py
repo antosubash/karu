@@ -1,5 +1,8 @@
 """Karu storage subsystem: local dir_fd+O_NOFOLLOW, memory, lazy obstore S3, and routes."""
 
+from __future__ import annotations
+
+from karu._internal.scope import require_app
 from karu.storage.contracts import (
     Disk,
     ExpiredSignatureError,
@@ -33,6 +36,12 @@ from karu.storage.signing import (
 )
 from karu.storage.uploads import store_upload
 
+
+def disk(name: str | None = None) -> Disk:
+    """Return a named (or default) storage disk from the active ``UnitScope``'s ``App``."""
+    return require_app("karu.storage.disk").storage.disk(name)
+
+
 __all__ = [
     "DEFAULT_MAX_UPLOAD_BYTES",
     "NOSNIFF_VALUE",
@@ -56,6 +65,7 @@ __all__ = [
     "StorageForbiddenError",
     "StorageManager",
     "VerifiedStorageSignature",
+    "disk",
     "disk_download",
     "disk_file",
     "guess_content_type",

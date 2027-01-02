@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from karu import App, Options, run
@@ -76,3 +78,40 @@ def test_runner_startup_error_default_and_traceback_modes(
     assert code_env == 1
     captured_env = capsys.readouterr()
     assert "Traceback (most recent call last):" in captured_env.err
+
+
+def test_runner_standalone_commands_bypass_app_boot(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def _bad_configure(cfg: object, env: object) -> None:
+        raise ValueError("broken boot config")
+
+    broken = Options(env=Env({}), configure=_bad_configure)
+
+    # docs:search succeeds without booting App
+    code_docs = run(broken, argv=["docs:search", "Env"])
+    assert code_docs == 0
+    out_docs = capsys.readouterr().out
+    assert ".md:" in out_docs
+
+    # key:generate --show succeeds without booting App
+    code_show = run(broken, argv=["key:generate", "--show"])
+    assert code_show == 0
+    out_show = capsys.readouterr().out
+    assert "base64:" in out_show
+
+    # key:generate writes .env under Options.base_path without booting App
+    code_write = run(
+        Options(base_path=tmp_path, configure=_bad_configure),
+        argv=["key:generate"],
+    )
+    assert code_write == 0
+    capsys.readouterr()
+    assert (tmp_path / ".env").is_file()
+    assert "APP_KEY=base64:" in (tmp_path / ".env").read_text(encoding="utf-8")
+
+    # --version succeeds without booting App
+    code_ver = run(broken, argv=["--version"])
+    assert code_ver == 0
+    assert "karu " in capsys.readouterr().out

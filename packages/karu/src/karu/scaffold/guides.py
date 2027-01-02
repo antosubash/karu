@@ -96,14 +96,15 @@ class AgentsUpdateCommand:
     params = ()
 
     async def handle(self, c: ConsoleContext) -> int:
+        root = c.base_path if c.base_path is not None else resolve_app_root(c.app)
         try:
-            changes = update_guides(resolve_app_root(c.app), force=c.force)
+            changes = update_guides(root, force=c.force)
         except ValueError as exc:
             c.error(str(exc))
             return 1
         for what, rel in changes:
             c.echo(f"{what} {rel}")
-        if (resolve_app_root(c.app) / _NEW).is_file():
+        if (root / _NEW).is_file():
             c.warning(
                 f"Your {_AGENTS} was kept. Merge {_NEW} into it and delete the new file, "
                 "or run again with --force to replace it."

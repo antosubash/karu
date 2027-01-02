@@ -217,11 +217,12 @@ from karu import Options, VerifyConfig
 Options(
     verify=VerifyConfig(
         exempt_checks=(("missing-csrf", "POST /webhooks/stripe"),),
+        skip_uris=("/api/long-running-export",),
     ),
 )
 ```
 
-An entry in `exempt_checks` that matches no finding is reported as a `stale-exemption` warning.
+Use `skip_uris` to exclude specific route URIs (or wildcard patterns) from live ASGI probe requests. An entry in `exempt_checks` that matches no finding is reported as a `stale-exemption` warning.
 
 ## A Package's Own Structure
 

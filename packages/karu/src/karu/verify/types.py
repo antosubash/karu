@@ -129,6 +129,7 @@ class VerifyConfig:
 
     exempt_structure: tuple[str, ...] = ()
     exempt_checks: tuple[tuple[str, str], ...] = ()
+    skip_uris: tuple[str, ...] = ()
     scenarios: tuple[VerifyScenario, ...] = ()
     check_structure: bool = True
 

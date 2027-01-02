@@ -145,7 +145,7 @@ async def verify_app(
             audit_routes(routes, report)
 
             # 5. Live ASGI probes (guest, verified, unverified)
-            html_paths = await run_probes(client, routes, report)
+            html_paths = await run_probes(client, routes, report, skip_uris=cfg.skip_uris)
 
             # 6. Registered package & app verification scenarios (packages first, app last)
             for scenario in (*app.verify_scenarios, *cfg.scenarios):

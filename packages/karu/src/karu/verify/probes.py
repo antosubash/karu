@@ -8,7 +8,19 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from karu.auth import MustVerifyEmail
-from karu.verify.static import SKIP_URIS, WRITE_METHODS, CompiledRouteInfo
+from karu.verify._stream_probe import (
+    DEFAULT_PROBE_TIMEOUT as _DEFAULT_PROBE_TIMEOUT,
+)
+from karu.verify._stream_probe import (
+    is_skipped_uri as _is_skipped_uri,
+)
+from karu.verify._stream_probe import (
+    probe_status as _probe_status,
+)
+from karu.verify._stream_probe import (
+    probe_stream_request as _probe_stream_request,
+)
+from karu.verify.static import WRITE_METHODS, CompiledRouteInfo
 from karu.verify.types import VerifyReport
 
 if TYPE_CHECKING:
@@ -156,22 +168,35 @@ async def _probe_guest_gets(
     client: TestClient,
     routes: list[CompiledRouteInfo],
     report: VerifyReport,
+    *,
+    skip_uris: tuple[str, ...] = (),
 ) -> tuple[dict[str, set[tuple[str, str]]], list[str]]:
     discovered: dict[str, set[tuple[str, str]]] = {}
     html_paths: list[str] = []
     for info in routes:
-        if info.uri in SKIP_URIS or "GET" not in info.methods or _has_params(info.uri):
+        if (
+            _is_skipped_uri(info.uri, skip_uris)
+            or "GET" not in info.methods
+            or _has_params(info.uri)
+        ):
             continue
         report.checks_run += 1
-        resp = await client.get(info.uri)
-        if resp.status_code >= 500:
+        resp = await _probe_stream_request(client, "GET", info.uri)
+        if resp.timed_out:
+            report.add(
+                "error",
+                "probe-timeout",
+                f"GET {info.uri}",
+                f"Guest GET timed out after {_DEFAULT_PROBE_TIMEOUT:.1f}s.",
+            )
+        elif resp.status_code >= 500:
             report.add(
                 "error",
                 "server-error",
                 f"GET {info.uri}",
                 f"Guest GET returned HTTP {resp.status_code}.",
             )
-        elif resp.status_code == 200 and "text/html" in resp.headers.get("content-type", ""):
+        elif resp.status_code == 200 and "text/html" in resp.content_type.lower():
             if not info.is_internal:
                 html_paths.append(info.uri)
             _inspect_html(info.uri, resp.text, discovered, report)
@@ -182,27 +207,38 @@ async def _probe_auth_enforcement(
     client: TestClient,
     routes: list[CompiledRouteInfo],
     report: VerifyReport,
+    *,
+    skip_uris: tuple[str, ...] = (),
 ) -> None:
     for info in routes:
-        if info.is_internal or not info.requires_auth:
+        if info.is_internal or _is_skipped_uri(info.uri, skip_uris) or not info.requires_auth:
             continue
         target_uri = _fill_params(info.uri, "1") if _has_params(info.uri) else info.uri
         method = "GET" if "GET" in info.methods else info.methods[0]
         report.checks_run += 1
-        resp = await client.request(method, target_uri, headers={"Accept": "application/json"})
-        if resp.status_code >= 500:
+        status_code, timed_out = await _probe_status(
+            client, method, target_uri, headers={"Accept": "application/json"}
+        )
+        if timed_out:
+            report.add(
+                "error",
+                "probe-timeout",
+                f"{method} {info.uri}",
+                f"Protected route timed out after {_DEFAULT_PROBE_TIMEOUT:.1f}s for guest.",
+            )
+        elif status_code >= 500:
             report.add(
                 "error",
                 "auth-probe-500",
                 f"{method} {info.uri}",
-                f"Protected route crashed ({resp.status_code}) for guest.",
+                f"Protected route crashed ({status_code}) for guest.",
             )
-        elif 200 <= resp.status_code < 300:
+        elif 200 <= status_code < 300:
             report.add(
                 "error",
                 "auth-bypass",
                 f"{method} {info.uri}",
-                f"Protected route returned HTTP {resp.status_code} to unauthenticated guest.",
+                f"Protected route returned HTTP {status_code} to unauthenticated guest.",
             )
 
 
@@ -212,17 +248,30 @@ async def _probe_authenticated_and_unverified(
     verified_user: Any | None,
     unverified_user: Any | None,
     report: VerifyReport,
+    *,
+    skip_uris: tuple[str, ...] = (),
 ) -> dict[str, set[tuple[str, str]]]:
     authed_links: dict[str, set[tuple[str, str]]] = {}
     if verified_user is not None:
         with client.acting_as(verified_user):
             for info in routes:
-                if info.is_internal or "GET" not in info.methods or _has_params(info.uri):
+                if (
+                    info.is_internal
+                    or _is_skipped_uri(info.uri, skip_uris)
+                    or "GET" not in info.methods
+                    or _has_params(info.uri)
+                ):
                     continue
                 report.checks_run += 1
-                resp = await client.get(info.uri)
-                ctype = resp.headers.get("content-type", "")
-                if resp.status_code >= 500:
+                resp = await _probe_stream_request(client, "GET", info.uri)
+                if resp.timed_out:
+                    report.add(
+                        "error",
+                        "probe-timeout",
+                        f"GET {info.uri}",
+                        f"Authenticated GET timed out after {_DEFAULT_PROBE_TIMEOUT:.1f}s.",
+                    )
+                elif resp.status_code >= 500:
                     report.add(
                         "error",
                         "authed-server-error",
@@ -237,34 +286,45 @@ async def _probe_authenticated_and_unverified(
                         f"RedirectIfAuthenticated route returned {resp.status_code} "
                         "to signed-in user.",
                     )
-                elif resp.status_code == 200 and "text/html" in ctype:
+                elif resp.status_code == 200 and "text/html" in resp.content_type.lower():
                     _inspect_html(info.uri, resp.text, authed_links, report)
 
     if unverified_user is not None:
         with client.acting_as(unverified_user):
             for info in routes:
-                if info.is_internal or not info.requires_verified:
+                if (
+                    info.is_internal
+                    or _is_skipped_uri(info.uri, skip_uris)
+                    or not info.requires_verified
+                ):
                     continue
                 target_uri = _fill_params(info.uri, "1") if _has_params(info.uri) else info.uri
                 method = "GET" if "GET" in info.methods else info.methods[0]
                 report.checks_run += 1
-                resp = await client.request(
-                    method, target_uri, headers={"Accept": "application/json"}
+                status_code, timed_out = await _probe_status(
+                    client, method, target_uri, headers={"Accept": "application/json"}
                 )
-                if resp.status_code >= 500:
+                if timed_out:
+                    report.add(
+                        "error",
+                        "probe-timeout",
+                        f"{method} {info.uri}",
+                        f"RequireVerifiedEmail route timed out after "
+                        f"{_DEFAULT_PROBE_TIMEOUT:.1f}s.",
+                    )
+                elif status_code >= 500:
                     report.add(
                         "error",
                         "unverified-500",
                         f"{method} {info.uri}",
-                        f"RequireVerifiedEmail route crashed ({resp.status_code}).",
+                        f"RequireVerifiedEmail route crashed ({status_code}).",
                     )
-                elif 200 <= resp.status_code < 300:
+                elif 200 <= status_code < 300:
                     report.add(
                         "error",
                         "unverified-bypass",
                         f"{method} {info.uri}",
-                        f"RequireVerifiedEmail route returned {resp.status_code} "
-                        "to unverified user.",
+                        f"RequireVerifiedEmail route returned {status_code} to unverified user.",
                     )
     return authed_links
 
@@ -275,6 +335,8 @@ async def _probe_discovered_links(
     authed_links: dict[str, set[tuple[str, str]]],
     verified_user: Any | None,
     report: VerifyReport,
+    *,
+    skip_uris: tuple[str, ...] = (),
 ) -> None:
     actor_batches: tuple[tuple[str, dict[str, set[tuple[str, str]]], Any | None], ...] = (
         ("guest", guest_links, None),
@@ -284,16 +346,27 @@ async def _probe_discovered_links(
         if act_user is None and actor_name != "guest":
             continue
         for target_url, sources in sorted(link_map.items()):
+            if _is_skipped_uri(target_url, skip_uris):
+                continue
             non_form = [(s, k) for s, k in sources if k != "form-action"]
             if not non_form:
                 continue
             report.checks_run += 1
             if act_user is not None:
                 with client.acting_as(act_user):
-                    resp = await client.get(target_url)
+                    resp = await _probe_stream_request(client, "GET", target_url)
             else:
-                resp = await client.get(target_url)
-            if resp.status_code == 404 or resp.status_code >= 500:
+                resp = await _probe_stream_request(client, "GET", target_url)
+            if resp.timed_out:
+                src_list = ", ".join(f"{s} ({k})" for s, k in sorted(non_form))
+                report.add(
+                    "error",
+                    "probe-timeout",
+                    f"GET {target_url}",
+                    f"Timed out after {_DEFAULT_PROBE_TIMEOUT:.1f}s as {actor_name} "
+                    f"(from {src_list}).",
+                )
+            elif resp.status_code == 404 or resp.status_code >= 500:
                 src_list = ", ".join(f"{s} ({k})" for s, k in sorted(non_form))
                 report.add(
                     "error",
@@ -308,10 +381,12 @@ async def _probe_csrf_and_boundaries(
     routes: list[CompiledRouteInfo],
     verified_user: Any | None,
     report: VerifyReport,
+    *,
+    skip_uris: tuple[str, ...] = (),
 ) -> None:
     # 1. Missing-CSRF probes on state-changing routes with ValidateCSRFToken
     for info in routes:
-        if info.is_internal or not info.has_csrf:
+        if info.is_internal or _is_skipped_uri(info.uri, skip_uris) or not info.has_csrf:
             continue
         writes = [m for m in info.methods if m in WRITE_METHODS]
         if not writes:
@@ -337,27 +412,44 @@ async def _probe_csrf_and_boundaries(
 
     # 2. Parameter boundary probes (nonexistent int & non-numeric string)
     for info in routes:
-        if info.is_internal or "GET" not in info.methods or not _has_params(info.uri):
+        if (
+            info.is_internal
+            or _is_skipped_uri(info.uri, skip_uris)
+            or "GET" not in info.methods
+            or not _has_params(info.uri)
+        ):
             continue
         for bad in _BAD_PARAM_VALUES:
             probe_uri = _fill_params(info.uri, bad)
             report.checks_run += 1
             if info.requires_auth and verified_user is not None:
                 with client.acting_as(verified_user):
-                    resp = await client.get(probe_uri, headers={"Accept": "application/json"})
+                    param_resp = await _probe_stream_request(
+                        client, "GET", probe_uri, headers={"Accept": "application/json"}
+                    )
             else:
-                resp = await client.get(probe_uri, headers={"Accept": "application/json"})
-            if resp.status_code >= 500:
+                param_resp = await _probe_stream_request(
+                    client, "GET", probe_uri, headers={"Accept": "application/json"}
+                )
+            if param_resp.timed_out:
+                report.add(
+                    "error",
+                    "probe-timeout",
+                    f"GET {probe_uri}",
+                    f"Parameterized route timed out after {_DEFAULT_PROBE_TIMEOUT:.1f}s "
+                    f"on value {bad!r}.",
+                )
+            elif param_resp.status_code >= 500:
                 report.add(
                     "error",
                     "param-boundary-500",
                     f"GET {probe_uri}",
-                    f"Parameterized route crashed ({resp.status_code}) on value {bad!r}.",
+                    f"Parameterized route crashed ({param_resp.status_code}) on value {bad!r}.",
                 )
 
     # 3. Empty & malformed JSON payload robustness (refreshing CSRF token across session rotations)
     for info in routes:
-        if info.is_internal:
+        if info.is_internal or _is_skipped_uri(info.uri, skip_uris):
             continue
         writes = [m for m in info.methods if m in ("POST", "PUT", "PATCH")]
         if not writes:
@@ -415,6 +507,8 @@ async def run_probes(
     client: TestClient,
     routes: list[CompiledRouteInfo],
     report: VerifyReport,
+    *,
+    skip_uris: tuple[str, ...] = (),
 ) -> list[str]:
     """Execute all built-in ASGI failure-mode probes and return discovered HTML GET paths."""
     verified_user, unverified_user = await seed_probe_users(client)
@@ -423,11 +517,13 @@ async def run_probes(
     if unverified_user is not None:
         report.seeded_actors.append("unverified_user")
 
-    guest_links, html_paths = await _probe_guest_gets(client, routes, report)
-    await _probe_auth_enforcement(client, routes, report)
+    guest_links, html_paths = await _probe_guest_gets(client, routes, report, skip_uris=skip_uris)
+    await _probe_auth_enforcement(client, routes, report, skip_uris=skip_uris)
     authed_links = await _probe_authenticated_and_unverified(
-        client, routes, verified_user, unverified_user, report
+        client, routes, verified_user, unverified_user, report, skip_uris=skip_uris
     )
-    await _probe_discovered_links(client, guest_links, authed_links, verified_user, report)
-    await _probe_csrf_and_boundaries(client, routes, verified_user, report)
+    await _probe_discovered_links(
+        client, guest_links, authed_links, verified_user, report, skip_uris=skip_uris
+    )
+    await _probe_csrf_and_boundaries(client, routes, verified_user, report, skip_uris=skip_uris)
     return html_paths

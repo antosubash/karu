@@ -10,6 +10,7 @@ from types import MappingProxyType
 from sqlalchemy.exc import (
     DataError,
     DBAPIError,
+    InvalidRequestError,
     MultipleResultsFound,
     NoResultFound,
     OperationalError,
@@ -311,6 +312,14 @@ def _capture_app_callsite() -> str | None:
     return None
 
 
+_CLOSED_SESSION_TX_MARKER = "can't operate on closed transaction inside context manager"
+_CLOSED_SESSION_TX_HINT = (
+    "db.session() manages and commits its transaction automatically on exit; "
+    "use await session.flush() instead of await session.commit() to assign primary keys "
+    "or query again inside the block."
+)
+
+
 def translate_db_error(exc: BaseException, dialect: str) -> DBError:
     """Map a driver or SQLAlchemy exception to a typed DBError subclass."""
     if isinstance(exc, DBError):
@@ -325,6 +334,8 @@ def translate_db_error(exc: BaseException, dialect: str) -> DBError:
         translated = mapped
     elif is_connection_lost(exc):
         translated = ConnectionLostError(str(exc))
+    elif isinstance(exc, InvalidRequestError) and _CLOSED_SESSION_TX_MARKER in str(exc).lower():
+        translated = DBError(f"{_CLOSED_SESSION_TX_HINT} Original error: {exc}")
     else:
         translated = DBError(str(exc))
     translated.callsite = _capture_app_callsite()

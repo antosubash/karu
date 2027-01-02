@@ -635,3 +635,34 @@ async def test_top_level_read_only_session_supports_begin_nested(notes: DB) -> N
     async with notes.session() as s:
         s.add(Note(label="b"))
     assert await _labels(notes) == ["a", "b"]
+
+
+async def test_commit_then_refresh_in_session_gives_actionable_flush_hint(notes: DB) -> None:
+    expected = (
+        r"db\.session\(\) manages and commits its transaction automatically on exit; "
+        r"use await session\.flush\(\) instead of await session\.commit\(\)"
+    )
+
+    with pytest.raises(DBError, match=expected):
+        async with notes.session() as s:
+            note = Note(label="committed-early")
+            s.add(note)
+            await s.commit()
+            await s.refresh(note)
+
+    # Also applies when db.session() joins an outer db.transaction() savepoint.
+    with pytest.raises(DBError, match=expected):
+        async with notes.transaction(), notes.session() as s:
+            note = Note(label="nested-committed-early")
+            s.add(note)
+            await s.commit()
+            await s.execute(sa.select(Note))
+
+    # Using await session.flush() as suggested assigns the PK and allows refresh/queries.
+    async with notes.session() as s:
+        note = Note(label="flushed-properly")
+        s.add(note)
+        await s.flush()
+        await s.refresh(note)
+        assert note.id is not None
+    assert await _labels(notes) == ["flushed-properly"]

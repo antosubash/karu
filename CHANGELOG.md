@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Site-wide password gate (`karu.middleware.SiteLock`):** optional outermost middleware for staging, preview, and pre-launch deployments supporting hashed (`password_hash`) or plaintext (`password`) secrets and live `karu.settings` (`setting_key`), encrypted credential-bound unlock cookies, per-IP rate limiting, same-origin POST validation, safe `next` redirects, Inertia `409`/`X-Inertia-Location` and JSON `403` responses, a self-contained mobile-first branded unlock page, and `TestClient.unlock_site()`.
 - **Generic OIDC provider (`karu.auth.social`):** added `OIDCProvider` and `OIDCDiscovery` with per-instance OpenID Connect Discovery 1.0 (`.well-known/openid-configuration`) and JWKS caching, strict issuer/HTTPS validation, ID token signature and claim verification (`iss`, `aud`, `exp`, `nonce`, `at_hash`), optional userinfo enrichment, configurable `claim_map` (including nested dot-paths for `groups`/`roles`), RP-initiated `logout_url()`, and seamless `client.fake_http()` support.
 
+### Fixed
+
+- **Testing (`TestClient.inertia()`):** state-changing Inertia requests (`POST`, `PUT`, `PATCH`, `DELETE`) now automatically mirror the `XSRF-TOKEN` cookie (URL-decoded) into `X-XSRF-TOKEN` unless an `X-XSRF-TOKEN` header is explicitly provided or `csrf=False` is passed.
+- **Cryptography (`karu.crypt.Encrypted[T]`):** added Pydantic v2 core and JSON schema hooks so `Encrypted[T]` works directly inside `BaseModel` schemas without `arbitrary_types_allowed=True`, validates inner values, stays fail-closed on JSON serialization, and emits `format: "password"` and `writeOnly: true` in JSON Schema / OpenAPI.
+- **Database (`db.session()`):** calling `await session.commit()` followed by further operations (such as `await session.refresh()`) inside `async with db.session()` now raises a `DBError` advising `await session.flush()` instead of `await session.commit()`.
+
 ## [0.0.13] - 2027-01-01
 
 ### Added

@@ -61,11 +61,14 @@ class ClientExtrasMixin:
         only: str | Sequence[str] | None = None,
         except_: str | Sequence[str] | None = None,
         error_bag: str | None = None,
+        csrf: bool = True,
     ) -> InertiaClient:
         """Make Inertia visits: ``await client.inertia().get("/")`` (current version header).
 
         ``client.inertia("Posts/Index", only=["posts"]).get("/posts")`` (or
-        ``component="Posts/Index"``) performs a partial reload.
+        ``component="Posts/Index"``) performs a partial reload. On state-changing requests
+        (``POST``, ``PUT``, ``PATCH``, ``DELETE``), any ``XSRF-TOKEN`` cookie is mirrored into
+        ``X-XSRF-TOKEN`` unless ``csrf=False`` or the header is supplied explicitly.
         """
         return InertiaClient(
             cast("TestClient", self),
@@ -73,6 +76,7 @@ class ClientExtrasMixin:
             only=only,
             except_=except_,
             error_bag=error_bag,
+            csrf=csrf,
         )
 
     @contextlib.asynccontextmanager

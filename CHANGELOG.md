@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Verification SSE probes (`karu.verify`):** GET probes now use bounded streaming (`client.stream()`) so open `text/event-stream` (`event_stream`) routes are verified and closed cleanly without hanging to EOF, and timed-out probes report a `probe-timeout` finding.
 - **Standalone CLI commands (`karu.run`):** `docs:search`, `key:generate`, `new`, `agents:update`, and `--version` invoked via `python main.py` now execute without booting `App`, so they remain usable even when the application has a startup error.
 
+### Fixed
+
+- **Testing (`TestClient.inertia()`):** state-changing Inertia requests (`POST`, `PUT`, `PATCH`, `DELETE`) now automatically mirror the `XSRF-TOKEN` cookie (URL-decoded) into `X-XSRF-TOKEN` unless an `X-XSRF-TOKEN` header is explicitly provided or `csrf=False` is passed.
+- **Cryptography (`karu.crypt.Encrypted[T]`):** added Pydantic v2 core and JSON schema hooks so `Encrypted[T]` works directly inside `BaseModel` schemas without `arbitrary_types_allowed=True`, validates inner values, stays fail-closed on JSON serialization, and emits `format: "password"` and `writeOnly: true` in JSON Schema / OpenAPI.
+- **Database (`db.session()`):** calling `await session.commit()` followed by further operations (such as `await session.refresh()`) inside `async with db.session()` now raises a `DBError` advising `await session.flush()` instead of `await session.commit()`.
+
 ## [0.0.13] - 2027-01-01
 
 ### Added

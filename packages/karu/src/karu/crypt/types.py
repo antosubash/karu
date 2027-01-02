@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import Any, ClassVar, get_args
+
+import pydantic
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import core_schema
 
 from karu._internal.errors import KaruError
+from karu._internal.json import _refuse_secret
 
 __all__ = [
     "CryptError",
@@ -64,6 +69,47 @@ class Encrypted[T](_Redacted[T]):
 
     __slots__ = ()
     __karu_refuse_json__: ClassVar[bool] = True
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: Any, handler: pydantic.GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        args = get_args(source)
+        inner_type = args[0] if args else Any
+        inner_schema = handler.generate_schema(inner_type)
+
+        def _validate(
+            value: Any, inner_handler: core_schema.ValidatorFunctionWrapHandler
+        ) -> Encrypted[Any]:
+            raw = value._value if isinstance(value, cls) else value
+            return cls(inner_handler(raw))
+
+        def _serialize(value: Encrypted[Any], info: core_schema.SerializationInfo) -> Any:
+            if info.mode == "json":
+                _refuse_secret(value)
+            return value
+
+        return core_schema.no_info_wrap_validator_function(
+            _validate,
+            inner_schema,
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                _serialize,
+                info_arg=True,
+                when_used="unless-none",
+            ),
+        )
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls,
+        schema: core_schema.CoreSchema,
+        handler: pydantic.GetJsonSchemaHandler,
+    ) -> JsonSchemaValue:
+        resolved = handler.resolve_ref_schema(handler(schema))
+        out: JsonSchemaValue = {**resolved, "format": "password", "writeOnly": True}
+        if handler.mode == "serialization" and "type" not in out:
+            out["type"] = "string"
+        return out
 
 
 class Hidden[T](_Redacted[T]):

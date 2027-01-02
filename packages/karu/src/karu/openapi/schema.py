@@ -136,7 +136,7 @@ class _KaruJsonSchemaGenerator(GenerateJsonSchema):
 def _redacted_schema(tp: Any) -> dict[str, Any] | None:
     """Return the schema that stands for a secret type, or None for any other type."""
     origin = get_origin(tp) or tp
-    if origin in (SecretStr, PydanticSecretStr):
+    if origin in (SecretStr, PydanticSecretStr) or getattr(origin, "__karu_refuse_json__", False):
         return dict(_PASSWORD_SCHEMA)
     return dict(_WRITE_ONLY_STRING_SCHEMA) if is_secret_type(origin) else None
 

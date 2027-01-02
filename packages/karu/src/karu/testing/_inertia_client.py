@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Never
+from urllib.parse import unquote
 
 from karu.testing._helpers import refuse_positional_body
 
@@ -12,6 +13,8 @@ if TYPE_CHECKING:
     from karu.testing.web import TestResponse
 
 __all__ = ["InertiaClient"]
+
+_STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def _csv(value: str | Sequence[str] | None) -> str | None:
@@ -24,7 +27,9 @@ class InertiaClient:
     """Send requests as an Inertia client visit (``X-Inertia`` + current ``X-Inertia-Version``).
 
     ``only``/``except_`` make a partial reload and need ``component`` (the page being reloaded);
-    ``error_bag`` sets ``X-Inertia-Error-Bag``.
+    ``error_bag`` sets ``X-Inertia-Error-Bag``. When ``csrf=True`` (the default), state-changing
+    requests mirror the ``XSRF-TOKEN`` cookie into ``X-XSRF-TOKEN`` just like Inertia's browser
+    client unless the caller passes an ``X-XSRF-TOKEN`` header explicitly.
     """
 
     def __init__(
@@ -35,10 +40,12 @@ class InertiaClient:
         only: str | Sequence[str] | None = None,
         except_: str | Sequence[str] | None = None,
         error_bag: str | None = None,
+        csrf: bool = True,
     ) -> None:
         if (only is not None or except_ is not None) and not component:
             raise TypeError("client.inertia(only=/except_=) needs component= (the page reloaded).")
         self._client = client
+        self._csrf = csrf
         extra: dict[str, str] = {}
         if component and (only is not None or except_ is not None):
             extra["X-Inertia-Partial-Component"] = component
@@ -50,13 +57,29 @@ class InertiaClient:
             extra["X-Inertia-Error-Bag"] = error_bag
         self._extra = extra
 
-    def _merge_headers(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+    def _xsrf_token(self, kwargs: dict[str, Any]) -> str | None:
+        req_cookies = kwargs.get("cookies")
+        if isinstance(req_cookies, Mapping):
+            raw = req_cookies.get("XSRF-TOKEN")
+            if isinstance(raw, str) and raw:
+                return raw
+        return self._client.cookies.get("XSRF-TOKEN")
+
+    def _merge_headers(self, method: str, kwargs: dict[str, Any]) -> dict[str, Any]:
         headers = self._client.inertia_headers(self._extra)
         headers.update(dict(kwargs.get("headers") or {}))
+        if (
+            self._csrf
+            and method.upper() in _STATE_CHANGING_METHODS
+            and not any(k.lower() == "x-xsrf-token" for k in headers)
+        ):
+            xsrf = self._xsrf_token(kwargs)
+            if xsrf:
+                headers["X-XSRF-TOKEN"] = unquote(xsrf)
         return {**kwargs, "headers": headers}
 
     async def request(self, method: str, url: str, **kwargs: Any) -> TestResponse:
-        return await self._client.request(method, url, **self._merge_headers(kwargs))
+        return await self._client.request(method, url, **self._merge_headers(method, kwargs))
 
     async def get(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("GET", url, **kwargs)

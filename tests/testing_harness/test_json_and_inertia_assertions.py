@@ -171,3 +171,86 @@ async def test_assert_inertia_failure_explains_409_and_component_mismatch(tmp_pa
         res = await client.inertia().get("/")
         with pytest.raises(AssertionError, match=r"'Other'.*'Home'.*posts.*title"):
             res.assert_inertia("Other")
+
+
+async def test_client_inertia_auto_mirrors_xsrf_token_and_respects_csrf_false(
+    tmp_path: Path,
+) -> None:
+    views = tmp_path / "resources" / "views"
+    views.mkdir(parents=True)
+    (views / "app.html").write_text(
+        "<!doctype html><html><head>{{ inertia_head }}</head><body>{{ inertia_body }}</body></html>"
+    )
+    (tmp_path / "public").mkdir()
+
+    async def home(request: Request) -> Response:
+        return json_response({"has_xsrf_header": "x-xsrf-token" in request.headers})
+
+    async def mutate(request: Request) -> Response:
+        return json_response(
+            {"method": request.method, "xsrf": request.headers.get("x-xsrf-token")}
+        )
+
+    def routes(r: Router) -> None:
+        r.get("/", home)
+        r.middleware(ValidateCSRFToken()).group(
+            lambda g: (
+                g.post("/items", mutate),
+                g.put("/items/1", mutate),
+                g.patch("/items/1", mutate),
+                g.delete("/items/1", mutate),
+            )
+        )
+
+    def mw(stacks: MiddlewareStacks) -> None:
+        stacks.web.append(StartSession(MemorySessionStore()))
+        stacks.web.append(InertiaMiddleware())
+
+    app = App(
+        Options(
+            env=read_testing_env(root=tmp_path),
+            routes=Routes(web=routes),
+            middleware=mw,
+            inertia_version="v1",
+        )
+    )
+
+    async with TestClient(app) as client:
+        # Initial GET seeds the session and XSRF-TOKEN cookie without sending X-XSRF-TOKEN.
+        seed = await client.inertia().get("/")
+        seed.assert_ok().assert_json({"has_xsrf_header": False})
+        assert "XSRF-TOKEN" in client.cookies
+
+        # State-changing Inertia requests automatically mirror XSRF-TOKEN into X-XSRF-TOKEN.
+        (await client.inertia().post("/items", json={"name": "a"})).assert_ok().assert_json_path(
+            "method", "POST"
+        )
+        (await client.inertia().put("/items/1", json={"name": "b"})).assert_ok().assert_json_path(
+            "method", "PUT"
+        )
+        (await client.inertia().patch("/items/1", json={"name": "c"})).assert_ok().assert_json_path(
+            "method", "PATCH"
+        )
+        (await client.inertia().delete("/items/1")).assert_ok().assert_json_path("method", "DELETE")
+
+        # Subsequent GET still does not attach X-XSRF-TOKEN.
+        (await client.inertia().get("/")).assert_ok().assert_json({"has_xsrf_header": False})
+
+        # csrf=False opts out so tests can assert CSRF rejection directly.
+        rejected = await client.inertia(csrf=False).post("/items", json={"name": "blocked"})
+        assert rejected.status_code in (403, 419)
+        assert rejected.headers["X-Karu-Reason"].startswith("csrf-")
+
+        # Caller-supplied X-XSRF-TOKEN (case-insensitive) is never overwritten.
+        bad_override = await client.inertia().post(
+            "/items", json={"name": "bad"}, headers={"x-xsrf-token": "wrong-token"}
+        )
+        assert bad_override.status_code in (403, 419)
+        assert bad_override.headers["X-Karu-Reason"].startswith("csrf-")
+
+        # Percent-encoded XSRF-TOKEN cookies are URL-decoded before mirroring.
+        raw_token = client.cookies["XSRF-TOKEN"]
+        encoded_token = f"{raw_token[:2]}%{(ord(raw_token[2])):02X}{raw_token[3:]}"
+        client.set_cookie("XSRF-TOKEN", encoded_token)
+        decoded_res = await client.inertia().post("/items", json={"name": "encoded"})
+        decoded_res.assert_ok().assert_json_path("xsrf", raw_token)

@@ -60,7 +60,7 @@ def status_phrase(status: int) -> str:
 _EXTRA_PHRASES: dict[int, str] = {419: "Page Expired"}
 
 
-@dataclass(slots=True, kw_only=True)
+@dataclass(slots=True, kw_only=True, init=False)
 class Response:
     """Pure Karu HTTP response supporting buffered bodies, streaming/SSE, and FileResponse.
 
@@ -76,6 +76,29 @@ class Response:
     filename: str | None = None
     content_disposition_type: str = "attachment"
     media_type: str | None = None
+
+    def __init__(
+        self,
+        *,
+        status: int = 200,
+        headers: Mapping[str, str] | MutableHeaders | None = None,
+        body: bytes = b"",
+        cookies: list[Cookie] | None = None,
+        stream_factory: StreamFactory | None = None,
+        file_path: Path | None = None,
+        filename: str | None = None,
+        content_disposition_type: str = "attachment",
+        media_type: str | None = None,
+    ) -> None:
+        self.status = status
+        self.headers = headers if isinstance(headers, MutableHeaders) else _make_headers(headers)
+        self.body = body
+        self.cookies = [] if cookies is None else cookies
+        self.stream_factory = stream_factory
+        self.file_path = file_path
+        self.filename = filename
+        self.content_disposition_type = content_disposition_type
+        self.media_type = media_type
 
     def __post_init__(self) -> None:
         if not isinstance(self.headers, MutableHeaders):

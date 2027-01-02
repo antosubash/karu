@@ -478,7 +478,7 @@ def register(r: Registrar) -> None:
 
 ## Social OAuth2 (`karu.auth.social`)
 
-Install `karu[social]` (Authlib). Register providers on `Options(social_providers={...})` and access via `app.social`:
+Install `karu[social]` (Authlib). Register providers on `Options(social_providers={...})` (accepts a mapping, `Callable[[Config], Mapping]`, or `Callable[[Config, Env], Mapping]`) and access via `app.social.driver("google")` or typed `app.social.driver("oidc", OIDCProvider)`:
 
 - Providers: `GitHubProvider`, `GoogleProvider`, `MicrosoftProvider`, `OIDCProvider`.
 - Core types: `SocialManager`, `OAuthConfig`, `OAuthError`, `OAuthProvider`, `OIDCDiscovery`, `SecretStr`, `SocialUser`, `validate_oauth_url`, `PENDING_LOGIN_SESSION_KEY`.

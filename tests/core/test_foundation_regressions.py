@@ -691,6 +691,7 @@ def test_standalone_cli_hides_app_only_commands() -> None:
 
     assert set(Console(app=None).commands) == {
         "agents:update",
+        "docs:read",
         "docs:search",
         "help",
         "info",

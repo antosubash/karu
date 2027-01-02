@@ -1,5 +1,7 @@
 """Pure ASGI HTTP kernel, request/response primitives, proxy handling, and error rendering."""
 
+from starlette.datastructures import UploadFile
+
 from karu._internal.errors import (
     BadRequestError,
     CSRFTokenMismatchError,
@@ -77,6 +79,7 @@ __all__ = [
     "StreamFactory",
     "TooManyAttemptsError",
     "UnauthorizedError",
+    "UploadFile",
     "ValidationError",
     "WebSocket",
     "WebSocketDisconnect",

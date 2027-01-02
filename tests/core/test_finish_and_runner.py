@@ -95,6 +95,12 @@ def test_runner_standalone_commands_bypass_app_boot(
     out_docs = capsys.readouterr().out
     assert ".md:" in out_docs
 
+    # docs:read succeeds without booting App
+    code_read = run(broken, argv=["docs:read", "testing.md", "--section", "TestClient"])
+    assert code_read == 0
+    out_read = capsys.readouterr().out
+    assert "TestClient" in out_read
+
     # key:generate --show succeeds without booting App
     code_show = run(broken, argv=["key:generate", "--show"])
     assert code_show == 0

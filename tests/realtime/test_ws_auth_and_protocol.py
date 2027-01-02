@@ -363,3 +363,41 @@ async def test_acting_as_authenticates_via_guarded_websocket() -> None:
                 with pytest.raises(WebSocketClosed) as closed:
                     await ws.receive_json()
                 assert closed.value.code == ACCESS_ENDED_CLOSE
+
+
+async def test_acting_as_authenticates_websocket_without_users_provider() -> None:
+    async def ws_endpoint(ws: WebSocket) -> None:
+        await serve(ws)
+
+    def web(router: Router) -> None:
+        router.websocket("/ws", ws_endpoint)
+
+    def register(r: Any) -> None:
+        r.channel("private-user.{uid}", lambda _req, uid: str(karu_auth.id()) == uid)
+
+    opts = Options(
+        env=read_testing_env({"APP_KEY": generate_key()}),
+        routes=Routes(web=web),
+        register=register,
+    )
+    ada = _User(42, "Ada")
+    async with TestClient(opts, base_url="https://localhost") as client:
+        # Without acting_as(), guest cannot subscribe to private channel
+        async with client.websocket("/ws") as ws:
+            await _connect(ws)
+            await ws.send_json({"event": "karu:subscribe", "data": {"channel": "private-user.42"}})
+            assert (await ws.receive_json())["event"] == "karu:subscription_error"
+
+        # With acting_as(user) and NO Options(users=...), channel authorizer sees the user
+        with client.acting_as(ada):
+            async with client.websocket("/ws") as ws:
+                await _connect(ws)
+                await ws.send_json(
+                    {"event": "karu:subscribe", "data": {"channel": "private-user.42"}}
+                )
+                assert (await ws.receive_json())["event"] == "karu_internal:subscription_succeeded"
+
+                await ws.send_json(
+                    {"event": "karu:subscribe", "data": {"channel": "private-user.99"}}
+                )
+                assert (await ws.receive_json())["event"] == "karu:subscription_error"

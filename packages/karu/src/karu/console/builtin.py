@@ -1,7 +1,8 @@
-"""Built-in console commands (help, list, info, key:generate, route:list, serve, docs:search)."""
+"""Built-in console commands (help, list, info, key:generate, route:list, serve, docs:*)."""
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
 from pathlib import Path
@@ -30,6 +31,7 @@ from karu.crypt.encrypter import generate_key
 from karu.log.scrubber import scrub_url
 
 __all__ = [
+    "DocsReadCommand",
     "DocsSearchCommand",
     "HelpCommand",
     "InfoCommand",
@@ -296,6 +298,56 @@ class DocsSearchCommand:
         return 0
 
 
+class DocsReadCommand:
+    """Read a bundled Karu or add-on Markdown guide from the CLI."""
+
+    name = "docs:read"
+    with_startup_hooks = False
+    description = "Read a bundled Karu or add-on documentation guide."
+    params = (
+        click.Argument(["doc"], required=True),
+        ValueOption(
+            ["--section"],
+            default=None,
+            help="Filter output to matching Markdown heading section(s).",
+        ),
+    )
+
+    async def handle(self, c: ConsoleContext) -> int:
+        from karu.docs import extract_doc_sections, list_docs, read_doc
+
+        doc = str(c.params["doc"])
+        try:
+            content = read_doc(doc)
+        except (FileNotFoundError, ValueError) as exc:
+            available = list_docs()
+            matches = difflib.get_close_matches(doc, available, n=5, cutoff=0.4)
+            if not matches and not doc.endswith(".md"):
+                matches = difflib.get_close_matches(f"{doc}.md", available, n=5, cutoff=0.4)
+            c.error(str(exc))
+            if matches:
+                c.echo(f"Did you mean: {', '.join(matches)}")
+            if available:
+                c.echo(f"Available docs: {', '.join(available)}")
+            return 1
+
+        section = c.params["section"]
+        if section is not None:
+            sections, headings = extract_doc_sections(content, str(section))
+            if not sections:
+                c.error(f"No section matching {section!r} in {doc}.")
+                if headings:
+                    c.echo("Available headings:")
+                    for heading in headings:
+                        c.echo(f"  {heading}")
+                return 1
+            c.echo_raw("\n\n".join(sections))
+            return 0
+
+        c.echo_raw(content.rstrip("\n"))
+        return 0
+
+
 def standalone_commands() -> tuple[Command, ...]:
     """Return built-in commands that execute without an App instance."""
     from karu.scaffold.commands import NewCommand
@@ -307,6 +359,7 @@ def standalone_commands() -> tuple[Command, ...]:
         InfoCommand(),
         KeyGenerateCommand(),
         DocsSearchCommand(),
+        DocsReadCommand(),
         NewCommand(),
         AgentsUpdateCommand(),
     )

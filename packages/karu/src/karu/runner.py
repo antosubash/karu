@@ -24,7 +24,7 @@ __all__ = ["run"]
 
 _TRACE_FLAGS = ("--traceback", "--trace")
 _STANDALONE_WITHOUT_APP: frozenset[str] = frozenset(
-    {"docs:search", "key:generate", "new", "agents:update", "--version", "-V"}
+    {"docs:read", "docs:search", "key:generate", "new", "agents:update", "--version", "-V"}
 )
 
 

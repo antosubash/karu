@@ -8,13 +8,23 @@ from importlib.metadata import PackageNotFoundError, entry_points, metadata
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 
-__all__ = ["ADDON_PACKAGES", "DocSearchHit", "docs_dir", "list_docs", "read_doc", "search_docs"]
+__all__ = [
+    "ADDON_PACKAGES",
+    "DocSearchHit",
+    "docs_dir",
+    "extract_doc_sections",
+    "list_docs",
+    "read_doc",
+    "search_docs",
+]
 
 # The optional packages that come with Karu. The guide of each is its README, which an
 # installed package carries in its metadata.
 ADDON_PACKAGES = ("karu-contrib",)
 
 _ATX_HEADING_RE = re.compile(r"^#{1,6}(?:\s|$)")
+_ATX_HEADING_DETAIL_RE = re.compile(r"^(#{1,6})(?:\s+(.*?))?\s*$")
+_CLOSING_HASHES_RE = re.compile(r"\s+#+\s*$")
 _FENCE_RE = re.compile(r"^(?:```|~~~)")
 
 
@@ -217,3 +227,52 @@ def search_docs(query: str, *, limit: int = 10) -> list[DocSearchHit]:
 
     scored.sort(key=lambda item: (-item[0], item[1], item[2]))
     return [item[3] for item in scored[:limit]]
+
+
+def extract_doc_sections(text: str, query: str) -> tuple[list[str], list[str]]:
+    """Extract Markdown sections whose ATX heading matches ``query`` case-insensitively.
+
+    Returns ``(sections, all_headings)`` where each section runs from its matching heading
+    up to the next heading of equal or higher level. Nested headings already covered by a
+    matched ancestor section are not duplicated.
+    """
+    needle = " ".join(query.strip().lower().split())
+    lines = text.splitlines()
+    headings: list[tuple[int, int, str]] = []
+    in_fence = False
+    for idx, raw_line in enumerate(lines):
+        stripped = raw_line.strip()
+        if _FENCE_RE.match(stripped):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        match = _ATX_HEADING_DETAIL_RE.match(stripped)
+        if match is not None:
+            level = len(match.group(1))
+            title = _CLOSING_HASHES_RE.sub("", match.group(2) or "").strip()
+            if title:
+                headings.append((idx, level, title))
+
+    all_headings = [f"{'#' * level} {title}" for _, level, title in headings]
+    if not needle:
+        return [], all_headings
+
+    sections: list[str] = []
+    covered_until = -1
+    for pos, (start, level, title) in enumerate(headings):
+        if start < covered_until:
+            continue
+        if needle not in " ".join(title.lower().split()):
+            continue
+        end = len(lines)
+        for next_start, next_level, _ in headings[pos + 1 :]:
+            if next_level <= level:
+                end = next_start
+                break
+        section_text = "\n".join(lines[start:end]).rstrip()
+        if section_text:
+            sections.append(section_text)
+        covered_until = end
+
+    return sections, all_headings

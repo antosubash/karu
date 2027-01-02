@@ -734,3 +734,43 @@ async def test_workflow_validation_and_cli_error_boundaries(tmp_path: Path) -> N
                 assert res_nan_limit.exit_code == 2
     finally:
         await app.close()
+
+
+async def test_workflow_cancel_reason_and_fake(tmp_path: Path) -> None:
+    from karu.workflow.events import RunCancelled
+
+    class Waiter(Workflow):
+        name = "cancel.reason_waiter"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            await ctx.wait_for_signal("go")
+            return "ok"
+
+    seen: list[RunCancelled] = []
+    app, mem_drv = await _make_workflow_app(tmp_path, "memory", (Waiter,))
+    app.events.listen(RunCancelled, seen.append)
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                run_id = await karu.workflow.start(Waiter)
+                cancelled = await karu.workflow.cancel(run_id, reason="superseded by v2")
+                assert cancelled.status == "cancelled"
+                assert cancelled.error == "superseded by v2"
+                assert len(seen) == 1
+                assert seen[0].run_id == run_id
+                assert seen[0].reason == "superseded by v2"
+
+            with client.fake_workflows() as wf_fake:
+                async with client.scope():
+                    fake_id = await karu.workflow.start(Waiter)
+                    fake_cancelled = await karu.workflow.cancel(fake_id, reason="user abort")
+                    assert fake_cancelled.error == "user abort"
+                    unknown = await karu.workflow.cancel("ghost-run", "stale")
+                    assert unknown.error == "stale"
+                wf_fake.assert_cancelled(fake_id, reason="user abort")
+                wf_fake.assert_cancelled("ghost-run", reason="stale")
+                with pytest.raises(AssertionError, match="with reason 'other'"):
+                    wf_fake.assert_cancelled(fake_id, reason="other")
+    finally:
+        await app.close()

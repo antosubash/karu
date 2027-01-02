@@ -98,7 +98,7 @@ def check_app(app: Any, names: Iterable[str] = ()) -> CheckReport:
     if not is_english(default) and find_locales(root).keys().isdisjoint(parents(default)):
         report.problems.append(f"APP_LOCALE is {default!r}, but {root} has no such language")
     for locale in report.locales:
-        found = check_locale(root, locale, domains)
+        found = check_locale(root, locale, domains, translations=app.translations)
         report.problems.extend(found.problems)
         report.notes.extend(found.notes)
     return report
@@ -256,7 +256,13 @@ def _parent_translations(root: Path, locale: str, domain: str) -> set[Identity]:
     return {key for path in paths if path.is_file() for key in _translations(read_po(path))}
 
 
-def check_locale(root: Path, locale: str, domains: Domains) -> CheckReport:
+def check_locale(
+    root: Path,
+    locale: str,
+    domains: Domains,
+    *,
+    translations: Translations | None = None,
+) -> CheckReport:
     """Compare the locale's files with the messages the code uses."""
     report = CheckReport()
     for domain, messages in domains.items():
@@ -283,4 +289,30 @@ def check_locale(root: Path, locale: str, domains: Domains) -> CheckReport:
         for message in done.values():
             where = f"{path}:{message.lineno}"
             report.problems.extend(_check_placeholders(message, where, strict=not framework))
+    if translations is not None and not is_english(locale):
+        gaps = package_gaps(translations, locale)
+        if gaps:
+            path = catalog_path(root, locale, MESSAGES_DOMAIN)
+            inherited = _parent_translations(root, locale, MESSAGES_DOMAIN)
+            app_identities = {
+                (m.context, m.msgid, m.plural) for m in domains.get(MESSAGES_DOMAIN, ())
+            }
+            po = read_po(path) if path.is_file() else None
+            done = _translations(po) if po is not None else {}
+            present = {message_key(m) for m in po if m.id} if po is not None else set()
+            unlisted = 0
+            for m in gaps:
+                identity = (m.context, m.msgid, m.plural)
+                if identity in inherited or identity in done or identity in app_identities:
+                    continue
+                if (m.context, m.msgid) in present:
+                    report.problems.append(f"{path}: not translated: {m.msgid!r}")
+                else:
+                    unlisted += 1
+            if unlisted:
+                noun = "message stays" if unlisted == 1 else "messages stay"
+                report.notes.append(
+                    f"{locale}: {unlisted} package {noun} in English "
+                    f"(run i18n:extract --with-packages {locale} to include)"
+                )
     return report

@@ -352,6 +352,8 @@ async def test_rows_can_be_saved(client: TestClient) -> None:
         ("class", "'class' already means something else"),
         ("relationship:string?", "'relationship' already means something else"),
         ("date:date?", "'date' already means something else"),
+        ("metadata:json", "'metadata' is reserved by SQLAlchemy DeclarativeBase"),
+        ("registry:string", "'registry' is reserved by SQLAlchemy DeclarativeBase"),
         ("owner:Team", "make:model Team"),
         ("name", "The field 'name' is there twice"),
     ],

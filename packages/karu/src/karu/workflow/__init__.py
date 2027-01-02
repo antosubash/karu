@@ -123,10 +123,10 @@ async def signal(run_id: str, name: str, payload: Any = None) -> None:
     await app.workflows.signal(run_id, name, payload)
 
 
-async def cancel(run_id: str) -> WorkflowRun:
+async def cancel(run_id: str, reason: str | None = None) -> WorkflowRun:
     """Cancel ``run_id`` on the active App's ``WorkflowManager``."""
     app = require_app("karu.workflow.cancel")
-    run: WorkflowRun = await app.workflows.cancel(run_id)
+    run: WorkflowRun = await app.workflows.cancel(run_id, reason=reason)
     return run
 
 

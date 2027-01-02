@@ -275,10 +275,45 @@ async def test_extract_lists_package_texts_for_a_language_the_package_lacks(
         run = client.command().run("i18n:extract", "ar", "es", "zh_Hant_TW")
         assert (await run).exit_code == 0
     arabic = root / "locales/ar/LC_MESSAGES/messages.po"
+    # By default, i18n:extract skips untranslated package strings so apps aren't flooded.
+    assert 'msgid "Invoice"' not in arabic.read_text(encoding="utf-8")
+
+    # Translating app strings passes i18n:check with an informational note about the package gap.
+    _translate(arabic, Paid="مدفوع", Thanks="شكراً", **{"Hello {name}": "مرحبا {name}"})
+    arabic.write_text(
+        arabic.read_text(encoding="utf-8").replace(
+            'msgstr[0] ""\nmsgstr[1] ""\nmsgstr[2] ""\nmsgstr[3] ""\nmsgstr[4] ""\nmsgstr[5] ""',
+            'msgstr[0] "0"\nmsgstr[1] "1"\nmsgstr[2] "2"\nmsgstr[3] "{n}"\n'
+            'msgstr[4] "{n}"\nmsgstr[5] "{n}"',
+        ),
+        encoding="utf-8",
+    )
+    _translate(root / "locales/ar/LC_MESSAGES/frontend.po", Save="حفظ")
+    async with TestClient(options) as client:
+        check = await client.command().run("i18n:check", "ar")
+        assert check.exit_code == 0, check.output
+        assert "1 package message stays in English" in check.output
+    assert_translations_complete(App(options), "ar")
+
+    # Passing --with-packages opts in and adds the package gap to languages the package lacks.
+    async with TestClient(options) as client:
+        run = client.command().run("i18n:extract", "--with-packages", "ar", "es", "zh_Hant_TW")
+        assert (await run).exit_code == 0
     assert 'msgid "Invoice"' in arabic.read_text(encoding="utf-8")
     # The package speaks these itself, or a parent of them, so the app has nothing to add.
     for spoken in (_file(root), root / "locales/zh_Hant_TW/LC_MESSAGES/messages.po"):
         assert 'msgid "Invoice"' not in spoken.read_text(encoding="utf-8")
+
+    # Once opted in via messages.po, i18n:check fails until the package string is translated.
+    async with TestClient(options) as client:
+        check_missing = await client.command().run("i18n:check", "ar")
+        assert check_missing.exit_code == 1
+        assert "not translated: 'Invoice'" in check_missing.output
+    _translate(arabic, Invoice="فاتورة")
+    async with TestClient(options) as client:
+        check_done = await client.command().run("i18n:check", "ar")
+        assert check_done.exit_code == 0, check_done.output
+        assert "package message" not in check_done.output
 
 
 async def test_scan_skips_hidden_files_and_only_top_level_output(root: Path) -> None:

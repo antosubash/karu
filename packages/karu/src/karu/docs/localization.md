@@ -32,6 +32,7 @@ Then mark text, add a language, and translate the files:
 ```bash
 uv run python main.py i18n:extract es                   # writes messages.po (and frontend.po)
 uv run python main.py i18n:extract --with-framework es  # also writes karu.po for framework strings
+uv run python main.py i18n:extract --with-packages es   # also includes untranslated package strings
 uv run python main.py i18n:extract                      # later: update every language
 uv run python main.py i18n:check                        # fails when something is missing; use it in CI
 ```
@@ -42,7 +43,7 @@ locales/es/LC_MESSAGES/frontend.po   text in JavaScript and TypeScript
 locales/es/LC_MESSAGES/karu.po       validation, errors and auth emails from Karu (--with-framework)
 ```
 
-Folder names can be `pt_BR` or `pt-BR`; code always sees the tag `pt-BR`. A regional language falls back to its parent, so `es_MX` needs only the messages that differ from `es`. For a language that an installed package doesn't translate, such as Arabic, `messages.po` also lists the texts of that package, so you can translate them there. `i18n:extract` keeps translations and comments, but not the extra `X-...` headers and previous texts (`#|`) that some tools add. The app loads every file when it starts, and doesn't start when it finds one it can't read. In local development, edited files are picked up on the next request that passes `SetLocale`.
+Folder names can be `pt_BR` or `pt-BR`; code always sees the tag `pt-BR`. A regional language falls back to its parent, so `es_MX` needs only the messages that differ from `es`. For a language that an installed package doesn't translate, such as Arabic, pass `--with-packages` to include the package's untranslated strings in `messages.po` (otherwise `i18n:check` reports them as an informational note and existing overrides in `messages.po` are still preserved). `i18n:extract` keeps translations and comments, but not the extra `X-...` headers and previous texts (`#|`) that some tools add. The app loads every file when it starts, and doesn't start when it finds one it can't read. In local development, edited files are picked up on the next request that passes `SetLocale`.
 
 `AppConfig.locale` (default `"en"`, editable at runtime via the `"app.locale"` setting) is the default language, the one used when nothing else matches. If it isn't English and you also want to offer English, add a `locales/en/LC_MESSAGES/` folder with only a `.gitkeep` file, because Git doesn't store empty folders.
 

@@ -326,7 +326,7 @@ def parse_fields(
         names = (f"{relation}_id", relation) if relation else (name,)
         for used in names:
             if used in taken:
-                raise ValueError(f"Invalid field {text!r}: {used!r} already means something else.")
+                raise ValueError(_reserved_field_error(text, used))
             if any(used in (field.name, field.relation) for field in fields):
                 raise ValueError(f"The field {used!r} is there twice.")
         target = find(kind) if relation else None
@@ -338,6 +338,16 @@ def parse_fields(
     if clash := {name for name in named if name in taken_names or named.count(name) > 1}:
         raise ValueError(f"Two classes would be called {min(clash)}: rename a field.")
     return fields
+
+
+def _reserved_field_error(text: str, used: str) -> str:
+    if used in ("metadata", "registry"):
+        hint = " such as 'meta'" if used == "metadata" else ""
+        return (
+            f"Invalid field {text!r}: {used!r} is reserved by SQLAlchemy DeclarativeBase; "
+            f"pick another column name{hint}."
+        )
+    return f"Invalid field {text!r}: {used!r} already means something else."
 
 
 def _enum_values(text: str, kind: str, listed: str | None) -> tuple[str, ...]:

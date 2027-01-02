@@ -206,3 +206,24 @@ def test_startup_error_is_an_exception_group() -> None:
     assert isinstance(err, karu.errors.KaruError)
     again = pickle.loads(pickle.dumps(err))  # noqa: S301
     assert type(again) is StartupError and str(again) == str(err)
+
+
+def test_startup_error_flattens_nested_startup_errors() -> None:
+    inner = StartupError("LEDGER_PSP_URL is not set")
+    direct = StartupError([inner, KeyError("OTHER")])
+    assert len(direct.errors) == 2
+    assert isinstance(direct.errors[0], ValueError)
+    assert isinstance(direct.errors[1], KeyError)
+    assert str(direct).count("Karu failed to start") == 1
+
+    def _register(r: Registrar) -> None:
+        del r
+        raise StartupError([ValueError("missing api key"), RuntimeError("bad endpoint")])
+
+    with pytest.raises(StartupError) as ei:
+        App(Options(env=read_testing_env(), register=_register))
+    assert len(ei.value.errors) == 2
+    assert not any(isinstance(e, StartupError) for e in ei.value.errors)
+    assert str(ei.value).count("Karu failed to start") == 1
+    assert "missing api key" in str(ei.value)
+    assert "bad endpoint" in str(ei.value)

@@ -54,16 +54,19 @@ class _RecordingWorkflowManager(WorkflowManager):
         if await self._store.get_run(run_id) is not None:
             await super().signal(run_id, name, payload)
 
-    async def cancel(self, run_id: str) -> WorkflowRun:
+    async def cancel(self, run_id: str, reason: str | None = None) -> WorkflowRun:
         self._fake.cancelled.append(run_id)
+        self._fake._cancel_reasons[run_id] = reason
         if await self._store.get_run(run_id) is not None:
-            return await super().cancel(run_id)
-        return self._unknown_run(run_id, "cancelled")
+            return await super().cancel(run_id, reason=reason)
+        return self._unknown_run(run_id, "cancelled", error=reason)
 
     async def _run_to_resume(self, run_id: str) -> WorkflowRun:
         return await self._store.get_run(run_id) or self._unknown_run(run_id, "waiting")
 
-    def _unknown_run(self, run_id: str, status: WorkflowStatus) -> WorkflowRun:
+    def _unknown_run(
+        self, run_id: str, status: WorkflowStatus, *, error: str | None = None
+    ) -> WorkflowRun:
         """Stand in for a run that the fake did not start."""
         ts = self._now()
         return WorkflowRun(
@@ -71,6 +74,7 @@ class _RecordingWorkflowManager(WorkflowManager):
             name="",
             status=status,
             payload={},
+            error=error,
             created_at=ts,
             updated_at=ts,
             completed_at=ts if status == "cancelled" else None,
@@ -87,6 +91,7 @@ class WorkflowFake(InstalledFake):
         self._started: list[tuple[str, str, dict[str, Any]]] = []
         self._signaled: list[tuple[str, str, Any]] = []
         self._cancelled: list[str] = []
+        self._cancel_reasons: dict[str, str | None] = {}
         self._manager = _RecordingWorkflowManager(
             self,
             workflows=self._app.workflows.registered_workflows(),
@@ -166,11 +171,16 @@ class WorkflowFake(InstalledFake):
             )
         return matches
 
-    def assert_cancelled(self, run_id: str) -> None:
-        """Assert ``run_id`` was cancelled."""
+    def assert_cancelled(self, run_id: str, *, reason: str | None = None) -> None:
+        """Assert ``run_id`` was cancelled (optionally with ``reason``)."""
         if run_id not in self.cancelled:
             raise AssertionError(
                 f"Expected workflow {run_id!r} to be cancelled; recorded: {self.cancelled!r}"
+            )
+        if reason is not None and self._cancel_reasons.get(run_id) != reason:
+            raise AssertionError(
+                f"Expected workflow {run_id!r} to be cancelled with reason {reason!r}, "
+                f"got {self._cancel_reasons.get(run_id)!r}."
             )
 
     def assert_count(self, expected: int) -> None:

@@ -45,7 +45,7 @@ Every command supports:
 | `feature:purge` | `[names...]` | Purge stored feature flag values and overrides |
 | `feature:override` | `<name> <on\|off>` | Give every check of a flag one answer (needs `FEATURE_STORE=database`) |
 | `feature:reset` | `<name>` | Remove the override of a flag |
-| `i18n:extract` | `[locales...] [--with-framework]` | Extract translatable strings into `locales/<locale>/LC_MESSAGES/*.po` (`--with-framework` also writes `LC_MESSAGES/karu.po`) |
+| `i18n:extract` | `[locales...] [--with-framework] [--with-packages]` | Extract translatable strings into `locales/<locale>/LC_MESSAGES/*.po` (`--with-framework` also writes `LC_MESSAGES/karu.po`; `--with-packages` includes untranslated package strings) |
 | `i18n:check` | `[locales...]` | Fail if any translation is missing or has mismatched placeholders |
 | `search:import` | `[index] [--chunk=<n>]` | Bulk-index registered searchable models |
 | `search:flush` | `[index]` | Remove all documents from one or all search indexes |

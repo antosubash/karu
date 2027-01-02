@@ -93,14 +93,16 @@ class HttpFake(Fake):
 
     @staticmethod
     def response(
-        body: str | bytes | dict[str, Any] | list[Any] = "",
-        *,
+        body: str | bytes | dict[str, Any] | list[Any] | None = "",
         status: int = 200,
+        *,
         headers: Mapping[str, str] | None = None,
         json: Any = None,
         text: str | None = None,
     ) -> httpx2.Response:
         """Build an ``httpx2.Response``; a ``dict``/``list`` first argument is sent as JSON."""
+        if body is None:
+            body = ""
         if isinstance(body, (dict, list)) and json is None:
             json, body = body, ""
         if json is not None:

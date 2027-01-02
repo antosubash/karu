@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Site-wide password gate (`karu.middleware.SiteLock`):** optional outermost middleware for staging, preview, and pre-launch deployments supporting hashed (`password_hash`) or plaintext (`password`) secrets and live `karu.settings` (`setting_key`), encrypted credential-bound unlock cookies, per-IP rate limiting, same-origin POST validation, safe `next` redirects, Inertia `409`/`X-Inertia-Location` and JSON `403` responses, a self-contained mobile-first branded unlock page, and `TestClient.unlock_site()`.
 - **Generic OIDC provider (`karu.auth.social`):** added `OIDCProvider` and `OIDCDiscovery` with per-instance OpenID Connect Discovery 1.0 (`.well-known/openid-configuration`) and JWKS caching, strict issuer/HTTPS validation, ID token signature and claim verification (`iss`, `aud`, `exp`, `nonce`, `at_hash`), optional userinfo enrichment, configurable `claim_map` (including nested dot-paths for `groups`/`roles`), RP-initiated `logout_url()`, and seamless `client.fake_http()` support.
+- **Scaffolding (`make:model`, `make:handler`):** added `json` (`orm.Json`) and `encrypted` (`orm.EncryptedText(Encrypted)`) field types to `make:model` and `make:migration`, emitted explicit `orm.Numeric(10, 2)` for `decimal` fields, noted `as_team(team.id)` / `team_id=...` in `make:model --team -f` factory docstrings, and added `--auth` to `make:handler` to wrap generated Jinja/React pages in `layouts/app.html` or `AppShell`.
+
+### Changed
+
+- **i18n extraction (`i18n:extract`):** `i18n:extract` now only extracts application catalogs (`messages.po` and `frontend.po`) by default; pass `--with-framework` to generate or update `karu.po` with Karu's built-in framework strings.
+
+### Fixed
+
+- **Scaffolding (`make:model`, `make:seeder`, `karu new`):** sorted `app.models.*` imports alphabetically alongside `Base` (avoiding Ruff `I001` for foreign keys sorting before `base`), wrapped the `make:seeder` module docstring to avoid `E501` for long seeder names, and normalized `[tool.uv.sources]` paths in `karu new` so `karu` and sibling `karu-contrib` use the same relative/absolute format.
 
 ## [0.0.13] - 2027-01-01
 
